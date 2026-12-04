@@ -62,11 +62,13 @@ trap cleanup EXIT
 
 printf '%s\n' "${standin} 4755 root root" > "${config_file}"
 
-## The path is the final whitespace-delimited field of a dpkg-statoverride --list row; the
-## standin name has no spaces, so a whole-field match is exact.
+## A dpkg-statoverride --list row is '<user> <group> <mode> <path>'; the path is everything
+## after the third field and MAY contain spaces (TMPDIR might), so strip the three leading
+## columns and compare the remainder to the full standin path. ENVIRON (not awk -v) avoids
+## backslash unescaping of the path.
 recorded() {
   dpkg-statoverride --admindir "${existing_mode_admindir}" --list 2>/dev/null \
-    | awk -v p="${standin}" '$NF==p{found=1} END{exit !found}'
+    | standin="${standin}" awk '{ sub(/^[^ ]+ +[^ ]+ +[^ ]+ +/, ""); if ($0 == ENVIRON["standin"]) { found = 1 } } END { exit !found }'
 }
 
 test_status=0
