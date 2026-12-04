@@ -433,6 +433,13 @@ load_state() {
   local config_file line field_list policy_nosuid_file_item policy_file_item
   local one_field field_count fso_name meta_list field_index hit_barrier
 
+  ## persist='persist' (apply path, 'enable' only) RECORDS newly-seen policy paths' original
+  ## modes in the existing_mode statoverride db. Any other value (read-only diagnostics:
+  ## print-policy, print-state, print-policy-applied-state, print-diagnostics) loads policy and
+  ## state into memory ONLY and must leave the db untouched -- recording a transient policy path
+  ## would make a later apply force that path to the recorded mode.
+  local persist="${1:-}"
+
   ## Load configuration, deferring whitelist handling until later
   for config_file in \
     /usr/lib/permission-hardener.d/*.conf \
@@ -574,11 +581,15 @@ load_state() {
     state_user_owner_list+=( "${existing_owner}" )
     state_group_owner_list+=( "${existing_group}" )
     state_mode_list+=( "${existing_mode}" )
-    # shellcheck disable=SC2086
-    echo_wrapper_audit silent dpkg-statoverride \
-      ${dpkg_admindir_parameter_existing_mode} \
-      --add "${existing_owner}" "${existing_group}" "${existing_mode}" \
-      "${file_name_from_stat}"
+    ## In-memory state above is always needed (apply_policy / print_state rely on it); the
+    ## persistent db write below happens only on the apply path, never for read-only diagnostics.
+    if [ "${persist}" = 'persist' ]; then
+      # shellcheck disable=SC2086
+      echo_wrapper_audit silent dpkg-statoverride \
+        ${dpkg_admindir_parameter_existing_mode} \
+        --add "${existing_owner}" "${existing_group}" "${existing_mode}" \
+        "${file_name_from_stat}"
+    fi
   done
 
   ## Fix up nosuid policies using state information
@@ -1007,7 +1018,7 @@ echo_wrapper_audit silent which capsh getcap setcap stat find \
 case "${1:-}" in
   enable)
     shift
-    load_state
+    load_state persist
     apply_policy
     commit_policy
     ;;

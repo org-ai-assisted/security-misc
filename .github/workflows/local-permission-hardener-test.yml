@@ -57,3 +57,8 @@ jobs:
         ## Root: the test writes a temp config under
         ## /etc/permission-hardener.d/ and runs 'print-policy'.
         run: sudo -E ci/tests/permission_hardener/test_whitespace_filename.sh
+
+      - name: print-policy read-only (no state-db mutation) regression test
+        ## Root: writes a temp config, runs 'print-policy', asserts the
+        ## existing_mode statoverride db is left unchanged (read-only).
+        run: sudo -E ci/tests/permission_hardener/test_print_policy_readonly.sh
