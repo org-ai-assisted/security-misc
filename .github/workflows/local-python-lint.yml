@@ -78,7 +78,7 @@ jobs:
       ## fm_shim_frontend's Qt UI; flake8 / python3-pytest /
       ## python3-hypothesis: the lint + property-test toolchain.
       - name: Install apt deps + genmkfile + helper-scripts
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           apt-packages: 'flake8 python3-pytest python3-hypothesis python3-pyqt5 python3-pyqt5.sip'
 

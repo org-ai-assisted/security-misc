@@ -84,7 +84,7 @@ jobs:
       ## needs for the ILP32 bitset-width proof; the harness cleanup uses
       ## safe-rm.
       - name: Install gcc + cbmc + safe-rm
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           apt-packages: 'gcc gcc-multilib cbmc safe-rm'
 

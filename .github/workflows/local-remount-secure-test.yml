@@ -44,7 +44,7 @@ jobs:
 
       ## The test's cleanup uses safe-rm.
       - name: Install safe-rm
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           apt-packages: 'safe-rm'
 

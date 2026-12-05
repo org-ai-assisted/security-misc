@@ -49,7 +49,7 @@ jobs:
       ## safe_echo.sh, strings.bsh) at startup; install-deps provides
       ## them under /usr/libexec/helper-scripts/.
       - name: Install genmkfile + helper-scripts + safe-rm
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           apt-packages: 'safe-rm'
 

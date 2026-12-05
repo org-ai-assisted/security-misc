@@ -77,7 +77,7 @@ jobs:
       ## helper-scripts (org-standard install path; see
       ## ci/dfuzzer-build.sh header for per-package rationale).
       - name: Install apt deps + genmkfile + helper-scripts
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           apt-packages: 'meson ninja-build xsltproc docbook-xsl libglib2.0-dev dbus dbus-x11 libdbus-1-dev libsystemd-dev pkg-config gcc'
 
