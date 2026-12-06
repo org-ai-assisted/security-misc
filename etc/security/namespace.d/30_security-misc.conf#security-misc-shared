@@ -21,6 +21,12 @@
 ## Accepted consequence: a user->root /tmp handoff such as
 ## `echo x >/tmp/f; sudo cat /tmp/f` no longer works. Do both sides as root,
 ## redirect in the caller (`sudo cat </tmp/f`), or use a non-/tmp path.
+##
+## On user-sysmaint-split systems the sanctioned elevation path is the `sysmaint`
+## session: the daily `user` session cannot sudo/su/pkexec at all (sudo is gated
+## off by file permission + privleap, not group membership), so root-via-sudo is
+## in practice the sysmaint admin. That is exactly the case this hardens.
+## https://www.kicksecure.com/wiki/sysmaint
 
 /tmp       /run/pam-namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
 /var/tmp   /var/tmp/tmp-inst/             user   root
