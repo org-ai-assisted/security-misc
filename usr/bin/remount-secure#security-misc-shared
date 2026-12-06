@@ -224,6 +224,14 @@ preparation() {
 }
 
 remount_secure() {
+   ## Mount propagation for this folder. Default 'private': a later global
+   ## exec-remount must not reach an already-unshared session (the cross-ns noexec
+   ## isolation for user-data mounts such as /home). The runtime tree (/run) sets
+   ## 'shared' so logind's per-login /run/user/<uid> tmpfs still PROPAGATES into
+   ## pam_namespace-unshared sessions (XDG_RUNTIME_DIR). Propagation type is
+   ## independent of the nosuid,nodev,noexec hardening flags.
+   local propagation="${mount_propagation:-private}"
+   mount_propagation=""
    if [ "${option_check}" = "true" ]; then
       audit_mount_options
       return 0
@@ -270,12 +278,12 @@ remount_secure() {
 
    if findmnt --noheadings "${mount_folder}" >/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' already mounted, therefore using remount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options remount,${intended_mount_options} ${mount_folder}"
-      mount --make-private --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
+      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options remount,${intended_mount_options} ${mount_folder}"
+      mount --make-"${propagation}" --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
    else
       "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
-      mount --make-private --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
+      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
+      mount --make-"${propagation}" --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
    new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
@@ -347,6 +355,14 @@ _run() {
    mount_folder="/run"
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
+   ## 'shared', not private: logind mounts each login's /run/user/<uid> tmpfs UNDER
+   ## /run AFTER pam_namespace has unshared the session mount namespace. Only shared
+   ## propagation lets that runtime dir reach the session; private leaves
+   ## XDG_RUNTIME_DIR empty and greetd autologin dies. pam_namespace makes the session
+   ## mount namespace MS_SLAVE, so propagation is one-way (session receives, never
+   ## leaks out). The noexec above is unaffected: propagation and mount flags are
+   ## independent.
+   mount_propagation="shared"
    remount_secure
 }
 
@@ -638,8 +654,13 @@ runtime_dir() {
       printf '%s\n' "$0: INFO: /run/user/${uid} not mounted; nothing to remount." >&2
       return 0
    fi
-   printf '%s\n' "$0: INFO: Executing: mount --make-private --options remount,nosuid,nodev,noexec /run/user/${uid}"
-   mount --make-private --options "remount,nosuid,nodev,noexec" "/run/user/${uid}"
+   ## 'shared', not private: /run/user/<uid> sits under the shared /run (see _run).
+   ## Shared lets this noexec remount PROPAGATE into the already-unshared login
+   ## session, so the session's own runtime dir is noexec too; private would pin the
+   ## hardening to the global namespace only and leave the session's copy exec.
+   ## pam_namespace's session-side MS_SLAVE keeps propagation one-way.
+   printf '%s\n' "$0: INFO: Executing: mount --make-shared --options remount,nosuid,nodev,noexec /run/user/${uid}"
+   mount --make-shared --options "remount,nosuid,nodev,noexec" "/run/user/${uid}"
 }
 
 main() {
