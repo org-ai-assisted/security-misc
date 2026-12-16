@@ -3,4 +3,4 @@ Default: yes
 Priority: -100
 Session-Type: Additional
 Session:
-	optional	pam_exec.so /usr/libexec/security-misc/pam-remount-run-user-noexec
+	optional	pam_exec.so seteuid /usr/libexec/security-misc/pam-remount-run-user-noexec

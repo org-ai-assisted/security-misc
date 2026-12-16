@@ -233,7 +233,7 @@ remount_secure() {
    ## Propagation type is independent of the nosuid,nodev,noexec hardening flags.
    local propagation="${1:-private}"
    if [ "${option_check}" = "true" ]; then
-      audit_mount_options "${propagation}"
+      audit_mount_options
       return 0
    fi
 
@@ -255,20 +255,18 @@ remount_secure() {
    "${output_command[@]}" "INFO: '${mount_folder}' old_mount_options: '${old_mount_options}'"
 
    ## Ensure the mount-propagation type is as intended BEFORE the mount-options
-   ## early-returns below. Propagation (shared/private) is a functional property
-   ## -- /run must be 'shared' so logind's /run/user/<uid> reaches pam_namespace
-   ## sessions (XDG_RUNTIME_DIR) -- not a security option an admin deliberately
-   ## relaxes, and setting it is idempotent. Applying it here, not only on the
-   ## options-change path, stops a re-run whose options already match (e.g. /run
-   ## already nosuid,nodev,noexec) from returning WITHOUT ever setting the
-   ## propagation, which would silently break XDG_RUNTIME_DIR. Mounted folders
-   ## only; the not-yet-mounted bind path below sets propagation via --make-*.
+   ## early-returns below. Propagation (shared/private) is a functional property --
+   ## /run must be 'shared' so logind's /run/user/<uid> reaches pam_namespace
+   ## sessions (XDG_RUNTIME_DIR) -- not a security option an admin relaxes. Apply it
+   ## UNCONDITIONALLY (idempotent: '--make-shared' on an already-shared mount is a
+   ## no-op), so a re-run whose options already match still (re)asserts it instead of
+   ## returning with /run left private and XDG_RUNTIME_DIR broken. No findmnt
+   ## propagation read: '--first-only' would return the shadowed BOTTOM mount of a
+   ## stack, not the active topmost one. Mounted folders only; the not-yet-mounted
+   ## bind path below sets propagation via its own --make-*.
    if test -d "${mount_folder}" && findmnt --noheadings "${mount_folder}" >/dev/null ; then
-      current_propagation="$(findmnt --first-only --noheadings --output PROPAGATION -- "${mount_folder}")" || true
-      if [ "${current_propagation}" != "${propagation}" ]; then
-         "${output_command[@]}" "INFO: Executing: mount --make-${propagation} ${mount_folder}"
-         mount --make-"${propagation}" "${mount_folder}" || exit_code=102
-      fi
+      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} ${mount_folder}"
+      mount --make-"${propagation}" "${mount_folder}" || exit_code=102
    fi
 
    if printf '%s\n' "${old_mount_options}" | grep "${intended_mount_options}" >/dev/null 2>/dev/null ; then
@@ -311,8 +309,6 @@ remount_secure() {
 
 audit_mount_options() {
    local live_options intended_rest intended_option missing findmnt_rc
-   local expected_propagation live_propagation
-   expected_propagation="${1:-private}"
 
    findmnt_rc=0
    live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
@@ -356,19 +352,13 @@ audit_mount_options() {
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
    fi
 
-   ## Propagation is part of the intended state (e.g. /run must stay 'shared' for
-   ## XDG_RUNTIME_DIR), separate from the nosuid,nodev,noexec options above. Audit
-   ## it too, so '--check' does not report OK on a /run that silently went private.
-   live_propagation="$(findmnt --first-only --noheadings --output PROPAGATION -- "${mount_folder}")" || true
-   case ",${live_propagation}," in
-      *",${expected_propagation},"*)
-         true "INFO: '${mount_folder}' propagation '${expected_propagation}'"
-         ;;
-      *)
-         "${output_command[@]}" "DEVIATION: '${mount_folder}' propagation '${live_propagation}' != intended '${expected_propagation}'"
-         deviation_count=$((deviation_count + 1))
-         ;;
-   esac
+   ## Propagation (shared/private) is deliberately NOT audited here. It is
+   ## context-dependent: /run is 'shared' only in the init mount namespace; inside
+   ## every pam_namespace login (and sudo/su from one) '/' and thus /run become
+   ## MS_SLAVE, so findmnt reports '/run' as 'private,slave'. Auditing 'shared' would
+   ## FALSE-POSITIVE on every non-root --check (systemcheck greps these DEVIATION
+   ## lines). Correct propagation is ENSURED at apply time by remount_secure's
+   ## unconditional '--make-${propagation}', not re-checked here.
 }
 
 _boot() {

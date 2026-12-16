@@ -21,6 +21,11 @@ override_dh_installchangelogs:
 ##     dirs and splitting a logged-in user's old/new sessions.
 ## Between install and reboot the instance dirs live on /run (unhardened) and
 ## pam_namespace still works -- no lockout, no mid-session wipe.
+##
+## Only security-misc-shared ships this unit, so the deferring call is scoped with
+## --package (an unscoped named-unit call aborts on security-misc-desktop /
+## -server, which have no such unit). The second call handles every OTHER unit
+## normally and -X-excludes this one, so its one-time deferral is not undone.
 override_dh_installsystemd:
-	dh_installsystemd --no-start --no-stop-on-upgrade --no-restart-on-upgrade run-pam-namespace.mount
-	dh_installsystemd --remaining-units
+	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade --no-restart-on-upgrade run-pam-namespace.mount
+	dh_installsystemd --exclude=run-pam-namespace.mount

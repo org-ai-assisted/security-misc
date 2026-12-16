@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 
 ## Copyright (C) 2019 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -38,13 +38,22 @@ shopt -s shift_verbose
 export LC_ALL=C
 
 ## pam_exec runs this as root and passes the PAM environment, which pam_exec(8)
-## documents as potentially caller-controlled. Pin a known PATH for our own 'id'
-## lookup and drop bash's startup-file hooks; remount-secure is invoked below with an
-## empty environment so no inherited HELPER_SCRIPTS_PATH / remount_secure_* / BASH_ENV
-## can redirect what it sources or reads as root. PAM_TYPE / PAM_USER (set by pam_exec
-## itself) are the only inherited values used.
+## documents as potentially caller-controlled. Bash evaluates several of those
+## variables at interpreter STARTUP -- before any line here could unset them:
+## BASH_ENV / ENV source a file; SHELLOPTS=xtrace + PS4 run a command substitution;
+## BASH_FUNC_* export shell functions that shadow later command names. The '-p' on
+## the shebang makes bash ignore ALL of these at startup (privileged mode), and the
+## pam-config entry adds 'seteuid' so this runs with ruid==euid==0 -- bash would
+## otherwise drop euid to a setuid caller's ruid (e.g. under 'su'), making the root
+## remount below silently fail. A pinned PATH plus absolute '/usr/bin/id' /
+## '/usr/bin/env' defeats PATH / function-shadow games; remount-secure is invoked
+## with an empty environment so no inherited HELPER_SCRIPTS_PATH / remount_secure_* /
+## BASH_ENV can redirect what it reads as root. Residual: LD_PRELOAD is honored by
+## the dynamic linker when this non-setuid script starts as root (not AT_SECURE) and
+## '-p' cannot stop it; exploiting it needs a root-controlled PAM environment (Debian
+## does not read ~/.pam_environment), unreachable by an unprivileged user. PAM_TYPE /
+## PAM_USER (set by pam_exec itself) are the only inherited values used.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-unset -v BASH_ENV ENV CDPATH
 
 ## Session open only; nothing to harden on close.
 [ "${PAM_TYPE:-}" = "open_session" ] || exit 0
@@ -53,12 +62,12 @@ unset -v BASH_ENV ENV CDPATH
 ## A lookup miss must not block the login (fail open on availability).
 user="${PAM_USER:-}"
 [ -n "${user}" ] || exit 0
-uid="$(id --user -- "${user}" 2>/dev/null)" || exit 0
+uid="$(/usr/bin/id --user -- "${user}" 2>/dev/null)" || exit 0
 
 ## INFO output duplicates the init-namespace hook's journal; keep the login path
 ## quiet. A genuine mount error still reaches stderr, which pam_exec logs (optional,
 ## so it never blocks login). 'env --ignore-environment' hands remount-secure a clean
 ## environment (PATH only) so no caller-controlled variable reaches the root process.
 ## Last command: its exit status becomes the script's.
-env --ignore-environment PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+/usr/bin/env --ignore-environment PATH=/usr/sbin:/usr/bin:/sbin:/bin \
    /usr/bin/remount-secure --runtime-dir "${uid}" >/dev/null
