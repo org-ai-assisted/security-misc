@@ -19,6 +19,15 @@
 ## cannot disturb the init namespace or other sessions. The init-namespace view is
 ## hardened separately by the ExecStartPost hook. Both callers share one policy
 ## source: 'remount-secure --runtime-dir <uid>'.
+##
+## DOCUMENTED RESIDUAL GAP (verified empirically, kernel-level): because /run is
+## MS_SHARED, a mount namespace that unshared BEFORE logind mounted /run/user/<uid>
+## -- a cron / non-interactive session, or a lingering process from a logged-out
+## session (KillUserProcesses=no) -- receives the propagated per-user tmpfs WITHOUT
+## noexec and is reached by neither this hook nor the ExecStartPost one, so it keeps
+## /run/user/<uid> executable. No remount can fix that (flag changes do not
+## propagate); only logind mounting it noexec at creation would, and it offers no
+## such option. This hook therefore covers interactive logins, not those cases.
 
 set -o errexit
 set -o nounset
@@ -27,6 +36,15 @@ set -o errtrace
 shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
+
+## pam_exec runs this as root and passes the PAM environment, which pam_exec(8)
+## documents as potentially caller-controlled. Pin a known PATH for our own 'id'
+## lookup and drop bash's startup-file hooks; remount-secure is invoked below with an
+## empty environment so no inherited HELPER_SCRIPTS_PATH / remount_secure_* / BASH_ENV
+## can redirect what it sources or reads as root. PAM_TYPE / PAM_USER (set by pam_exec
+## itself) are the only inherited values used.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset -v BASH_ENV ENV CDPATH
 
 ## Session open only; nothing to harden on close.
 [ "${PAM_TYPE:-}" = "open_session" ] || exit 0
@@ -39,5 +57,8 @@ uid="$(id --user -- "${user}" 2>/dev/null)" || exit 0
 
 ## INFO output duplicates the init-namespace hook's journal; keep the login path
 ## quiet. A genuine mount error still reaches stderr, which pam_exec logs (optional,
-## so it never blocks login). Last command: its exit status becomes the script's.
-/usr/bin/remount-secure --runtime-dir "${uid}" >/dev/null
+## so it never blocks login). 'env --ignore-environment' hands remount-secure a clean
+## environment (PATH only) so no caller-controlled variable reaches the root process.
+## Last command: its exit status becomes the script's.
+env --ignore-environment PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+   /usr/bin/remount-secure --runtime-dir "${uid}" >/dev/null

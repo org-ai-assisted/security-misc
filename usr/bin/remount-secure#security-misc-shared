@@ -233,7 +233,7 @@ remount_secure() {
    ## Propagation type is independent of the nosuid,nodev,noexec hardening flags.
    local propagation="${1:-private}"
    if [ "${option_check}" = "true" ]; then
-      audit_mount_options
+      audit_mount_options "${propagation}"
       return 0
    fi
 
@@ -253,6 +253,23 @@ remount_secure() {
    ## rw,nosuid,nodev,relatime,discard
 
    "${output_command[@]}" "INFO: '${mount_folder}' old_mount_options: '${old_mount_options}'"
+
+   ## Ensure the mount-propagation type is as intended BEFORE the mount-options
+   ## early-returns below. Propagation (shared/private) is a functional property
+   ## -- /run must be 'shared' so logind's /run/user/<uid> reaches pam_namespace
+   ## sessions (XDG_RUNTIME_DIR) -- not a security option an admin deliberately
+   ## relaxes, and setting it is idempotent. Applying it here, not only on the
+   ## options-change path, stops a re-run whose options already match (e.g. /run
+   ## already nosuid,nodev,noexec) from returning WITHOUT ever setting the
+   ## propagation, which would silently break XDG_RUNTIME_DIR. Mounted folders
+   ## only; the not-yet-mounted bind path below sets propagation via --make-*.
+   if test -d "${mount_folder}" && findmnt --noheadings "${mount_folder}" >/dev/null ; then
+      current_propagation="$(findmnt --first-only --noheadings --output PROPAGATION -- "${mount_folder}")" || true
+      if [ "${current_propagation}" != "${propagation}" ]; then
+         "${output_command[@]}" "INFO: Executing: mount --make-${propagation} ${mount_folder}"
+         mount --make-"${propagation}" "${mount_folder}" || exit_code=102
+      fi
+   fi
 
    if printf '%s\n' "${old_mount_options}" | grep "${intended_mount_options}" >/dev/null 2>/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' has already intended mount options. ('${intended_mount_options}')"
@@ -294,6 +311,8 @@ remount_secure() {
 
 audit_mount_options() {
    local live_options intended_rest intended_option missing findmnt_rc
+   local expected_propagation live_propagation
+   expected_propagation="${1:-private}"
 
    findmnt_rc=0
    live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
@@ -336,6 +355,20 @@ audit_mount_options() {
    else
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
    fi
+
+   ## Propagation is part of the intended state (e.g. /run must stay 'shared' for
+   ## XDG_RUNTIME_DIR), separate from the nosuid,nodev,noexec options above. Audit
+   ## it too, so '--check' does not report OK on a /run that silently went private.
+   live_propagation="$(findmnt --first-only --noheadings --output PROPAGATION -- "${mount_folder}")" || true
+   case ",${live_propagation}," in
+      *",${expected_propagation},"*)
+         true "INFO: '${mount_folder}' propagation '${expected_propagation}'"
+         ;;
+      *)
+         "${output_command[@]}" "DEVIATION: '${mount_folder}' propagation '${live_propagation}' != intended '${expected_propagation}'"
+         deviation_count=$((deviation_count + 1))
+         ;;
+   esac
 }
 
 _boot() {
@@ -354,11 +387,17 @@ _boot_efi() {
 _run() {
    mount_folder="/run"
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
-   ## /run is MS_SHARED (stock systemd default) so logind's per-login /run/user/<uid>
-   ## tmpfs propagates into pam_namespace sessions -- XDG_RUNTIME_DIR, without which
-   ## greetd autologin's compositor dies. /run/user/<uid> exec is closed per-session by
-   ## the user-runtime-dir PAM hook; removable media (/run/media) exec by UDisks2 noexec
-   ## mount options. Neither relies on /run being private.
+   ## /run is MS_SHARED so logind's per-login /run/user/<uid> tmpfs propagates into
+   ## pam_namespace sessions -- XDG_RUNTIME_DIR, without which greetd autologin's
+   ## compositor dies. /run/user/<uid> noexec is applied by the user-runtime-dir PAM
+   ## hook in each login session's OWN namespace (and in the init namespace by the
+   ## ExecStartPost hook); it does NOT cover a namespace that unshared BEFORE the
+   ## per-user dir was mounted (a cron/non-interactive session, or a lingering
+   ## process) -- the kernel never propagates remount flag changes, so such a
+   ## namespace keeps the propagated mount executable. Accepted, documented residual
+   ## gap; see pam-remount-run-user-noexec. Removable media is mounted by UDisks2 (at
+   ## /media on Debian, not under /run) and hardened by its own noexec mount options,
+   ## independent of /run propagation.
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure shared
 }
@@ -654,11 +693,14 @@ runtime_dir() {
    ## This noexec hardens the INIT-namespace view of /run/user/<uid> only. The kernel
    ## propagates mount/unmount EVENTS across shared peers, never remount flag changes,
    ## so it does NOT reach an already-unshared login session's own copy -- a kernel
-   ## limitation, not specific to this design. The SESSION view is closed separately by
-   ## the per-session PAM hook (pam_exec remount inside the unshared session). This
-   ## ExecStartPost path is the complementary init-namespace defense-in-depth. Do NOT
-   ## touch propagation here: a --make-* would disturb XDG_RUNTIME_DIR (now that /run is
-   ## MS_SHARED, the per-login mount reaches sessions by ordinary propagation).
+   ## limitation, not specific to this design. Each login session's OWN namespace is
+   ## hardened separately by the per-session PAM hook (pam_exec remount inside the
+   ## unshared session). A namespace that unshared BEFORE this mount existed (a
+   ## cron/non-interactive session, or a lingering process) is reached by neither hook
+   ## and keeps the mount executable -- the documented residual gap (see
+   ## pam-remount-run-user-noexec). Do NOT touch propagation here: a --make-* would
+   ## disturb XDG_RUNTIME_DIR (now that /run is MS_SHARED, the per-login mount reaches
+   ## sessions by ordinary propagation).
    printf '%s\n' "$0: INFO: Executing: mount --options remount,nosuid,nodev,noexec /run/user/${uid}"
    mount --options "remount,nosuid,nodev,noexec" "/run/user/${uid}"
 }
