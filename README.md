@@ -783,7 +783,7 @@ interfering with other account's temporary files and shared memory. All
 sessions for the same user see the same versions of these directories.
 
 - `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
-  `/run/pam-namespace`. These dirs have hardened mount options set to make it
+  `/run/pam/namespace`. These dirs have hardened mount options set to make it
   more difficult to bypass write-xor-execute hardening.
 - `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
   which persists across reboots.

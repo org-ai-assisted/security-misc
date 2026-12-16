@@ -28,6 +28,6 @@
 ## in practice the sysmaint admin. That is exactly the case this hardens.
 ## https://www.kicksecure.com/wiki/sysmaint
 
-/tmp       /run/pam-namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
+/tmp       /run/pam/namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
 /var/tmp   /var/tmp/tmp-inst/             user   root
-/dev/shm   /run/pam-namespace/shm-inst/   user   root
+/dev/shm   /run/pam/namespace/shm-inst/   user   root
