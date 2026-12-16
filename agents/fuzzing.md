@@ -15,7 +15,8 @@ Fuzz suites live in
 ## Hypothesis property fuzz
 
 - Suite: `security-misc-tests-fuzz` (`usr/share/security-misc-tests-fuzz/test_property.py`).
-- Run: `SECURITY_MISC_REPO="$PWD" security-misc-tests-fuzz` (from the dist-ai checkout).
+- Run from THIS checkout: `SECURITY_MISC_REPO="$PWD" <dist-ai-checkout>/usr/bin/security-misc-tests-fuzz`
+  (`SECURITY_MISC_REPO` must point at security-misc, not dist-ai).
 - Target: `fm_shim_frontend.get_path_list_from_uris`, the URI-validation chokepoint
   between the FileManager1 D-Bus surface and the user-facing dialog. Properties:
   `never_raises`, output paths absolute, no dangerous chars (newline/NUL),

@@ -50,7 +50,7 @@ dist-ai-tests:
   ##   security-misc-tests-remount: safe-rm (the tests clean up with it).
   ##   security-misc-tests-root keyboard hotplug: python3-evdev drives the
   ##     virtual keyboards; libc6-dev/linux-libc-dev build emerg-shutdown.
-  apt-packages: "openssh-server openssh-client ssh-audit systemd gcc gcc-multilib cbmc libc6-dev linux-libc-dev python3-evdev safe-rm"
+  apt-packages: "openssh-server openssh-client ssh-audit systemd gcc gcc-multilib cbmc libc6-dev linux-libc-dev python3-evdev libcap2-bin safe-rm"
   ## Sandbox-only (the --fuzz suites never run in the core PR container
   ## lane). security-misc-tests-fuzz (Hypothesis property fuzz) imports
   ## fm_shim_frontend, needing PyQt5 + sip; python3-hypothesis drives it.
