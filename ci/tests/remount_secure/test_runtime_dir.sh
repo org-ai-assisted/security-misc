@@ -103,13 +103,21 @@ for bad in 'abc' '' '10; rm -rf /' '../0'; do
   [ ! -s "${mount_log}" ] || fail "bad uid '${bad}' must not invoke mount."
 done
 
-## Default level 3 + mounted + root: noexec IS applied with the exact options.
+## Default level 3 + mounted + root: noexec IS applied with the exact options, and
+## propagation is left UNTOUCHED. /run/user is already its own MS_SHARED mount (set
+## at boot by _run_user) and /run/user/<uid> inherits it, which is what lets logind's
+## per-login runtime dir reach pam_namespace sessions (XDG_RUNTIME_DIR). A --make-*
+## here would override that: --make-private severs propagation (empty XDG, autologin
+## dies again); --make-shared is redundant and was the old, misleading form that
+## wrongly implied this noexec reaches sessions (the kernel never propagates remount
+## flag changes). So neither must appear.
 printf '%s' '' > "${mount_log}"
 out="$(run_rtd 1000)"
 log="$(cat -- "${mount_log}")"
 assert_contains 'level 3 remount opts' "${log}" 'remount,nosuid,nodev,noexec'
 assert_contains 'level 3 remount target' "${log}" '/run/user/1000'
-assert_contains 'level 3 make-private' "${log}" '--make-private'
+assert_absent 'level 3 no --make-private (would break XDG)' "${log}" '--make-private'
+assert_absent 'level 3 no --make-shared (misleading no-op)' "${log}" '--make-shared'
 
 ## 'noremountsecure' kernel-cmdline off-switch (-> effective level 0): no-op, no
 ## mount, exit 0.
