@@ -224,13 +224,14 @@ preparation() {
 }
 
 remount_secure() {
-   ## Every folder is remounted MS_PRIVATE: a later global exec-remount must not
-   ## reach an already-unshared session (the cross-namespace noexec isolation for
-   ## user-data mounts such as /home), and a host mount that appears under /run after
-   ## a session starts (e.g. udisks /run/media) must not propagate into sessions
-   ## executable. /run/user is the one subtree that must instead PROPAGATE into
-   ## sessions (XDG_RUNTIME_DIR); that is handled separately in _run_user, not here.
+   ## Propagation: MS_PRIVATE by default -- a later global exec-remount must not reach
+   ## an already-unshared session (cross-namespace noexec isolation for user-data
+   ## mounts such as /home). /run overrides to "shared" (first arg) so logind's
+   ## per-login /run/user/<uid> tmpfs propagates into pam_namespace sessions
+   ## (XDG_RUNTIME_DIR); without it greetd autologin's compositor dies. Removable-media
+   ## exec is blocked by UDisks2 noexec mount options, not by /run propagation.
    ## Propagation type is independent of the nosuid,nodev,noexec hardening flags.
+   local propagation="${1:-private}"
    if [ "${option_check}" = "true" ]; then
       audit_mount_options
       return 0
@@ -277,12 +278,12 @@ remount_secure() {
 
    if findmnt --noheadings "${mount_folder}" >/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' already mounted, therefore using remount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options remount,${intended_mount_options} ${mount_folder}"
-      mount --make-private --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
+      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options remount,${intended_mount_options} ${mount_folder}"
+      mount --make-"${propagation}" --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
    else
       "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
-      mount --make-private --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
+      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
+      mount --make-"${propagation}" --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
    new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
@@ -353,57 +354,13 @@ _boot_efi() {
 _run() {
    mount_folder="/run"
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
-   ## /run stays MS_PRIVATE (remount_secure default). XDG_RUNTIME_DIR propagation is
-   ## restored narrowly by _run_user making ONLY /run/user shared, so a host mount
-   ## appearing elsewhere under /run after a session starts stays out of sessions.
+   ## /run is MS_SHARED (stock systemd default) so logind's per-login /run/user/<uid>
+   ## tmpfs propagates into pam_namespace sessions -- XDG_RUNTIME_DIR, without which
+   ## greetd autologin's compositor dies. /run/user/<uid> exec is closed per-session by
+   ## the user-runtime-dir PAM hook; removable media (/run/media) exec by UDisks2 noexec
+   ## mount options. Neither relies on /run being private.
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
-   remount_secure
-}
-
-_run_user() {
-   ## logind mounts each login's /run/user/<uid> tmpfs under /run/user AFTER
-   ## pam_namespace has unshared the session mount namespace as MS_SLAVE. With /run
-   ## kept MS_PRIVATE (see _run), that per-login mount cannot reach the session,
-   ## leaving XDG_RUNTIME_DIR empty and greetd autologin's compositor dead. Make
-   ## /run/user its OWN mount and MS_SHARED so each /run/user/<uid> mount event
-   ## PROPAGATES into sessions; pam_namespace's slave side keeps it one-way (session
-   ## receives, never leaks out). Only /run/user is shared, so /run itself and any
-   ## later host mount elsewhere under it (e.g. udisks /run/media) stay private to the
-   ## init namespace. Propagation is independent of nosuid,nodev,noexec: this adds no
-   ## exec surface. Full-OS only: dracut has no logind/XDG.
-   [ -z "${NEWROOT}" ] || return 0
-   if [ "${option_check}" = "true" ]; then
-      audit_run_user_propagation
-      return 0
-   fi
-   mkdir --parents -- /run/user
-   if ! mountpoint --quiet /run/user ; then
-      "${output_command[@]}" "INFO: Executing: mount --bind /run/user /run/user"
-      mount --bind /run/user /run/user || exit_code=102
-   fi
-   "${output_command[@]}" "INFO: Executing: mount --make-shared /run/user"
-   mount --make-shared /run/user || exit_code=103
-}
-
-audit_run_user_propagation() {
-   ## '--check' audit for the XDG propagation fix: /run/user must be its own shared
-   ## mount or logind's per-login runtime dir never reaches pam_namespace sessions.
-   local prop
-   if ! mountpoint --quiet /run/user 2>/dev/null ; then
-      "${output_command[@]}" "DEVIATION: '/run/user' is not its own mount (XDG_RUNTIME_DIR would not reach sessions)"
-      deviation_count=$((deviation_count + 1))
-      return 0
-   fi
-   prop="$(findmnt --noheadings --output PROPAGATION -- /run/user | tail -n 1)" || true
-   case ",${prop}," in
-      *",shared,"*)
-         "${output_command[@]}" "OK: '/run/user' propagation is shared"
-         ;;
-      *)
-         "${output_command[@]}" "DEVIATION: '/run/user' propagation is '${prop}' (need shared for XDG_RUNTIME_DIR)"
-         deviation_count=$((deviation_count + 1))
-         ;;
-   esac
+   remount_secure shared
 }
 
 _dev() {
@@ -696,12 +653,12 @@ runtime_dir() {
    fi
    ## This noexec hardens the INIT-namespace view of /run/user/<uid> only. The kernel
    ## propagates mount/unmount EVENTS across shared peers, never remount flag changes,
-   ## so it does NOT reach an already-unshared login session's own copy of the runtime
-   ## dir -- a pre-existing kernel limitation, not specific to this design. It stays as
-   ## init-namespace defense-in-depth. Do NOT touch propagation here: /run/user is
-   ## already MS_SHARED (see _run_user) and /run/user/<uid> inherits it, which is what
-   ## lets logind's per-login mount reach the session; a --make-private here would
-   ## sever that and break XDG_RUNTIME_DIR.
+   ## so it does NOT reach an already-unshared login session's own copy -- a kernel
+   ## limitation, not specific to this design. The SESSION view is closed separately by
+   ## the per-session PAM hook (pam_exec remount inside the unshared session). This
+   ## ExecStartPost path is the complementary init-namespace defense-in-depth. Do NOT
+   ## touch propagation here: a --make-* would disturb XDG_RUNTIME_DIR (now that /run is
+   ## MS_SHARED, the per-login mount reaches sessions by ordinary propagation).
    printf '%s\n' "$0: INFO: Executing: mount --options remount,nosuid,nodev,noexec /run/user/${uid}"
    mount --options "remount,nosuid,nodev,noexec" "/run/user/${uid}"
 }
@@ -746,7 +703,6 @@ main() {
    _boot
    _boot_efi
    _run
-   _run_user
    _dev
    _dev_shm
    _proc

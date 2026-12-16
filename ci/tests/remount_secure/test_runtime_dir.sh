@@ -104,13 +104,13 @@ for bad in 'abc' '' '10; rm -rf /' '../0'; do
 done
 
 ## Default level 3 + mounted + root: noexec IS applied with the exact options, and
-## propagation is left UNTOUCHED. /run/user is already its own MS_SHARED mount (set
-## at boot by _run_user) and /run/user/<uid> inherits it, which is what lets logind's
-## per-login runtime dir reach pam_namespace sessions (XDG_RUNTIME_DIR). A --make-*
-## here would override that: --make-private severs propagation (empty XDG, autologin
-## dies again); --make-shared is redundant and was the old, misleading form that
-## wrongly implied this noexec reaches sessions (the kernel never propagates remount
-## flag changes). So neither must appear.
+## propagation is left UNTOUCHED. runtime_dir only ADDS noexec to /run/user/<uid> in
+## whatever mount namespace it runs in: the init namespace (user-runtime-dir@.service
+## ExecStartPost) and, via the pam_exec hook, each login session's own namespace.
+## /run/user/<uid> reaches sessions because /run is MS_SHARED (stock systemd), not by
+## anything runtime_dir does. A --make-* here would disturb that: --make-private
+## severs propagation (empty XDG, autologin dies); --make-shared is a redundant no-op.
+## So neither must appear.
 printf '%s' '' > "${mount_log}"
 out="$(run_rtd 1000)"
 log="$(cat -- "${mount_log}")"

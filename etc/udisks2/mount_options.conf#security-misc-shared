@@ -1,0 +1,26 @@
+# Kicksecure security-misc: force nodev,nosuid,noexec on every udisks-mounted
+# filesystem (removable media -- auto-mounted under /run/media/<user>/... by the
+# file manager -- and any user-mounted data disk).
+#
+# remount-secure noexec's the persistent tree (/home, /tmp, /run, /media, ...) at
+# boot, but udisks mounts attach at RUNTIME, after boot, so remount-secure cannot
+# reach them; they are hardened here instead, AT MOUNT TIME, which also avoids a
+# remount race. Without this, /run being MS_SHARED (needed for XDG_RUNTIME_DIR)
+# would let an auto-mounted stick's exec-capable mount appear in login sessions.
+#
+# 'defaults' is always merged into every mount. 'exec' is dropped from 'allow'
+# (it is the ONLY place udisks permits exec -- no per-filesystem allow-list
+# contains it), so a file manager cannot re-enable execution. Grammar + builtin
+# lists: the shipped /etc/udisks2/mount_options.conf.example and
+# http://storaged.org/doc/udisks2-api/latest/mount_options.html
+#
+# This filename is FIXED. udisks opens only this one path (a single
+# g_key_file_load_from_file on config_dir + "mount_options.conf"); there is no
+# ".conf.d" drop-in and no *.conf glob in any released version, so a numbered
+# name (e.g. 30_*.conf) would be dead config. The shipped example confirms:
+#   "Typically placed at /etc/udisks2/mount_options.conf"
+# -- https://sources.debian.org/src/udisks2/2.10.1-12.1/data/mount_options.conf.example/
+
+[defaults]
+defaults=nodev,nosuid,noexec
+allow=noexec,nodev,nosuid,atime,noatime,nodiratime,relatime,strictatime,lazytime,ro,rw,sync,dirsync,noload,acl,nosymfollow
