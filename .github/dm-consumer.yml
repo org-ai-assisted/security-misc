@@ -41,4 +41,6 @@ codeql-cpp:
 dist-ai-tests:
   ## The ssh-audit config suite (security-misc-tests) stands up a
   ## throwaway sshd and drives ssh-audit; python3-pytest is baseline.
-  apt-packages: "openssh-server openssh-client ssh-audit"
+  ## systemd: provides systemd-escape, the oracle for the mount-unit
+  ## name-vs-Where guard (test_mount_unit_name_matches_where.py).
+  apt-packages: "openssh-server openssh-client ssh-audit systemd"
