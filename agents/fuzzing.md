@@ -7,68 +7,44 @@ AI-Assisted
 
 # Fuzzing
 
-## Hypothesis property tests
+Fuzz suites live in
+[org-ai-assisted/dist-ai](https://github.com/org-ai-assisted/dist-ai), not in-tree
+(standing rule: dm packages keep only basic tests). Each resolves this checkout via
+`SECURITY_MISC_REPO`.
 
-Property tests live at `ci/tests/<pkg>/test_property.py` (mirroring
-the helper-scripts layout). **Outside** the Python package tree on
-purpose: `debian/security-misc-shared.install` ships
-`usr/lib/python3/dist-packages/fm_shim_frontend/...`, so keeping the
-property tests under `ci/tests/` means they don't end up in the
-installed `.deb`.
+## Hypothesis property fuzz
 
-Currently covered:
+- Suite: `security-misc-tests-fuzz` (`usr/share/security-misc-tests-fuzz/test_property.py`).
+- Run: `SECURITY_MISC_REPO="$PWD" security-misc-tests-fuzz` (from the dist-ai checkout).
+- Target: `fm_shim_frontend.get_path_list_from_uris`, the URI-validation chokepoint
+  between the FileManager1 D-Bus surface and the user-facing dialog. Properties:
+  `never_raises`, output paths absolute, no dangerous chars (newline/NUL),
+  unique-and-sorted, idempotent, plus a fixed adversarial-input regression set.
+- At introduction this found an exploitable bug: a URI with a single path component
+  longer than `NAME_MAX` (255 bytes) crashed the process via an uncaught
+  `OSError(ENAMETOOLONG)` from `Path.exists()`; fixed in the same commit that added it.
 
-- `ci/tests/fm_shim_frontend/test_property.py` - Hypothesis
-  property tests over `get_path_list_from_uris`, the URI-validation
-  chokepoint between the FileManager1 D-Bus surface and the user-
-  facing dialog. Six properties (`never_raises`,
-  `output_paths_absolute`, `output_no_dangerous_chars`,
-  `output_unique_and_sorted`, `idempotent`, plus a deterministic
-  regression-suite of nine adversarial inputs).
+## dfuzzer (D-Bus)
 
-  At introduction this suite found an exploitable bug: an attacker
-  who can deliver a URI with a single path component longer than
-  NAME_MAX (255 bytes on Linux) crashed the process via an
-  uncaught `OSError(ENAMETOOLONG)` from `Path.exists()`. Fixed in
-  the same commit that added the suite.
-
-Test runner: `.github/workflows/lint-python.yml` runs flake8
-followed by `python3 -m pytest` against `ci/tests/<pkg>/`. apt-
-installs `python3-pytest`, `python3-hypothesis`, plus PyQt5
-runtime deps required for the source under test to import.
-
-`ci/tests/<pkg>/conftest.py` stubs out `stdisplay` (helper-scripts
-package, not on PyPI / not in apt for the runner) with an identity
-function, and stubs PyQt5.QtCore/Gui/Widgets so that the Qt class
-inheritance at module level (`class FmShimWindow(QDialog)`) works
-without a real display.
-
-Local run (single package):
-
-```
-PYTHONPATH=usr/lib/python3/dist-packages python3 -m pytest \
-  --import-mode=importlib -q \
-  ci/tests/fm_shim_frontend/test_property.py
-```
-
-When adding a new package, mirror the same structure:
-`ci/tests/<pkg>/{test_property.py,conftest.py}`. Keep at least
-two properties: `test_never_raises` and one domain-specific
-invariant.
+- Suite: `security-misc-tests-fuzz-dbus`
+  (`usr/share/security-misc-tests-fuzz-dbus/{dfuzzer-build.sh,dfuzzer-run.sh}`).
+- Process-level fuzzing of fm-shim-backend's `org.freedesktop.FileManager1` surface:
+  builds dfuzzer from the pinned upstream tag, compiles the real backend, boots it under
+  a transient `dbus-run-session`, and walks every method/signal with adversarial payloads.
+- Heavier than the in-process property fuzz (needs the session bus + a from-source build),
+  so it runs in the OVH sandbox full run, not the core PR lane.
 
 ## ClusterFuzzLite (Atheris / libFuzzer)
 
-Not yet wired up. Helper-scripts has the full
-`.clusterfuzzlite/{Dockerfile,build.sh,project.yaml}` +
-`fuzz/fuzz_<pkg>.py` setup; mirror that here when the property-
-test suite has been running long enough to catch the easy wins
-and the harder, coverage-guided layer is justified.
+Not yet wired up. Mirror helper-scripts'
+`.clusterfuzzlite/{Dockerfile,build.sh,project.yaml}` + `fuzz/fuzz_<pkg>.py` setup as a
+dist-ai suite when the property-fuzz layer has caught the easy wins and the harder,
+coverage-guided layer is justified.
 
 ## Trust footprint
 
-- Hypothesis: Debian apt (`python3-hypothesis`).
-- pytest: Debian apt (`python3-pytest`).
-- PyQt5 + sip: Debian apt (`python3-pyqt5` + `python3-pyqt5.sip`).
-- ClusterFuzzLite + Atheris (when added): Google. Per-pin
-  provenance will live in the future
+- Hypothesis, pytest, PyQt5 + sip: Debian apt.
+- dfuzzer: pinned upstream tag + exact commit (verified in `dfuzzer-build.sh`), built
+  from source (not Debian-packaged).
+- ClusterFuzzLite + Atheris (when added): Google; per-pin provenance in the future
   `.clusterfuzzlite/Dockerfile`.

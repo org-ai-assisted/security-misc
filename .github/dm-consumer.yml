@@ -39,8 +39,23 @@ codeql-cpp:
   build-command:   "ci/codeql-build.sh"
 
 dist-ai-tests:
-  ## The ssh-audit config suite (security-misc-tests) stands up a
-  ## throwaway sshd and drives ssh-audit; python3-pytest is baseline.
-  ## systemd: provides systemd-escape, the oracle for the mount-unit
-  ## name-vs-Where guard (test_mount_unit_name_matches_where.py).
-  apt-packages: "openssh-server openssh-client ssh-audit systemd"
+  ## Installed in BOTH the core PR container lane AND the sandbox full
+  ## run (and read by the bare-runner root lane). Only deps the --core
+  ## suites and the root suite need -- python3-pytest is baseline.
+  ##   ssh-audit suite (security-misc-tests): openssh-server/-client,
+  ##     ssh-audit; systemd provides systemd-escape, the oracle for the
+  ##     mount-unit name-vs-Where guard.
+  ##   security-misc-tests-emerg (CBMC proof + panic-state unit): gcc,
+  ##     cbmc; gcc-multilib for the CBMC '--32' ILP32 bitset-width proof.
+  ##   security-misc-tests-remount: safe-rm (the tests clean up with it).
+  ##   security-misc-tests-root keyboard hotplug: python3-evdev drives the
+  ##     virtual keyboards; libc6-dev/linux-libc-dev build emerg-shutdown.
+  apt-packages: "openssh-server openssh-client ssh-audit systemd gcc gcc-multilib cbmc libc6-dev linux-libc-dev python3-evdev safe-rm"
+  ## Sandbox-only (the --fuzz suites never run in the core PR container
+  ## lane). security-misc-tests-fuzz (Hypothesis property fuzz) imports
+  ## fm_shim_frontend, needing PyQt5 + sip; python3-hypothesis drives it.
+  ## security-misc-tests-fuzz-dbus builds dfuzzer from source and boots the
+  ## backend: meson/ninja-build build it, xsltproc/docbook-xsl generate its
+  ## man page, libglib2.0-dev is its dep, dbus/dbus-x11 are the session-bus
+  ## runtime, and libdbus-1-dev/libsystemd-dev/pkg-config build the backend.
+  sandbox-apt-packages: "python3-hypothesis python3-pyqt5 python3-pyqt5.sip meson ninja-build xsltproc docbook-xsl libglib2.0-dev dbus dbus-x11 libdbus-1-dev libsystemd-dev pkg-config"
