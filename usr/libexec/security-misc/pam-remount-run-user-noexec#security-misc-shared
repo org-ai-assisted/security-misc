@@ -48,11 +48,15 @@ export LC_ALL=C
 ## remount below silently fail. A pinned PATH plus absolute '/usr/bin/id' /
 ## '/usr/bin/env' defeats PATH / function-shadow games; remount-secure is invoked
 ## with an empty environment so no inherited HELPER_SCRIPTS_PATH / remount_secure_* /
-## BASH_ENV can redirect what it reads as root. Residual: LD_PRELOAD is honored by
-## the dynamic linker when this non-setuid script starts as root (not AT_SECURE) and
-## '-p' cannot stop it; exploiting it needs a root-controlled PAM environment (Debian
-## does not read ~/.pam_environment), unreachable by an unprivileged user. PAM_TYPE /
-## PAM_USER (set by pam_exec itself) are the only inherited values used.
+## BASH_ENV can redirect what it reads as root. Residual (defense-in-depth, not a live
+## privesc): the dynamic linker honors LD_PRELOAD when this non-setuid script starts as
+## root (ruid==euid, so the kernel leaves AT_SECURE unset) and '-p' cannot stop it --
+## ld.so runs before bash. But pam_exec populates the child environment from
+## pam_getenvlist(3), NOT the caller's environ, and that list carries no user-controlled
+## LD_PRELOAD on Debian/Kicksecure: pam_env runs with user_readenv off (~/.pam_environment
+## ignored), sshd sets no 'AcceptEnv LD_*', and su/sudo do not pam_putenv it. Injecting it
+## therefore needs a root-level PAM misconfiguration, unreachable by an unprivileged user.
+## PAM_TYPE / PAM_USER (set by pam_exec itself) are the only inherited values used.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 ## Session open only; nothing to harden on close.

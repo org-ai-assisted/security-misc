@@ -233,7 +233,7 @@ remount_secure() {
    ## Propagation type is independent of the nosuid,nodev,noexec hardening flags.
    local propagation="${1:-private}"
    if [ "${option_check}" = "true" ]; then
-      audit_mount_options
+      audit_mount_options "${propagation}"
       return 0
    fi
 
@@ -308,7 +308,8 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc
+   local expected_propagation="${1:-private}"
+   local live_options intended_rest intended_option missing findmnt_rc live_propagation
 
    findmnt_rc=0
    live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
@@ -352,13 +353,27 @@ audit_mount_options() {
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
    fi
 
-   ## Propagation (shared/private) is deliberately NOT audited here. It is
-   ## context-dependent: /run is 'shared' only in the init mount namespace; inside
-   ## every pam_namespace login (and sudo/su from one) '/' and thus /run become
-   ## MS_SLAVE, so findmnt reports '/run' as 'private,slave'. Auditing 'shared' would
-   ## FALSE-POSITIVE on every non-root --check (systemcheck greps these DEVIATION
-   ## lines). Correct propagation is ENSURED at apply time by remount_secure's
-   ## unconditional '--make-${propagation}', not re-checked here.
+   ## Propagation: audited ONLY for the shared mount (/run). It must PROPAGATE so
+   ## logind's per-login /run/user/<uid> tmpfs reaches sessions (XDG_RUNTIME_DIR):
+   ## 'shared' in the init namespace, or 'slave' inside a pam_namespace session
+   ## (where '/' and thus /run are MS_SLAVE, so findmnt reports 'private,slave').
+   ## Only a bare 'private' (neither shared nor slave) is the real regression that
+   ## severs XDG_RUNTIME_DIR. A literal 'shared' check would FALSE-DEVIATION in every
+   ## session (systemcheck greps these lines); the private-expected mounts are not
+   ## propagation-audited at all -- slave there is harmless, and a literal 'private'
+   ## check would mis-match the 'private,slave' a slaved mount legitimately reports.
+   if [ "${expected_propagation}" = "shared" ] ; then
+      live_propagation="$(findmnt --noheadings --output PROPAGATION --target "${mount_folder}" | tail -n 1)" || true
+      case ",${live_propagation}," in
+         *",shared,"* | *",slave,"*)
+            "${output_command[@]}" "OK: '${mount_folder}' propagation '${live_propagation}' propagates"
+            ;;
+         *)
+            "${output_command[@]}" "DEVIATION: '${mount_folder}' propagation '${live_propagation}' does not propagate (need shared, or slave in a session)"
+            deviation_count=$((deviation_count + 1))
+            ;;
+      esac
+   fi
 }
 
 _boot() {
