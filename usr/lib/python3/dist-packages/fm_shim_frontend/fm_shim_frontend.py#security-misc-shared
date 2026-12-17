@@ -187,7 +187,10 @@ class AnalyzePathsWindow(QDialog):
         if self.has_unsafe_chars_list[path_idx]:
             try:
                 unicode_show_output: str = subprocess.run(
-                    ["/usr/bin/unicode-show"],
+                    ## Bare name: resolves via PATH (execvp), so a /usr/local/bin
+                    ## admin drop-in shadows the /usr/bin copy. Same-principal PATH
+                    ## is trusted (developer-meta-files/agents/security.md).
+                    ["unicode-show"],
                     input=str(self.dir_list[path_idx]),
                     capture_output=True,
                     check=False,
