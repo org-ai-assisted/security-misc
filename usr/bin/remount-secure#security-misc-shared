@@ -486,6 +486,84 @@ _run_initramfs() {
    touch "${status_file_full_path}"
 }
 
+_run_qubes_rpc() {
+   ## Qubes qrexec searches /run/qubes-rpc FIRST (before /usr/local/etc and /etc), so
+   ## user-sysmaint-split drops an executable "block" shim at /run/qubes-rpc/<service> to
+   ## deny dangerous RPCs while booted into persistent SYSMAINT mode. Under a noexec /run
+   ## the shim cannot exec: qrexec still DENIES the RPC (fail-closed -- it does not fall
+   ## through to the real /etc/qubes-rpc handler), but the shim's user-facing "blocked in
+   ## sysmaint mode" notification and audit log are lost. Carve /run/qubes-rpc executable
+   ## so the shim runs and notifies. Unlike /run/initramfs (empty until the shutdown pivot,
+   ## so a fresh tmpfs is fine), /run/qubes-rpc is a LIVE qrexec runtime directory (qrexec
+   ## drops service sockets there), so a fresh tmpfs would HIDE that content -- bind the
+   ## directory onto itself and remount it exec instead, preserving the live contents while
+   ## clearing noexec (a per-mount flag, so the bind is executable regardless of /run's
+   ## noexec). Qubes-only; only when /run is noexec (level >= 2), in the real root.
+   ## NOTE: boot-test on real Qubes still pending.
+   local mount_folder live_options status_file_full_path
+
+   if [ ! -f "${remount_secure_qubes_marker}" ]; then
+      return 0
+   fi
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec -> '${remount_secure_qubes_rpc_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="${remount_secure_qubes_rpc_dir}"
+
+   if [ "${option_check}" = "true" ]; then
+      if ! findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+         "${output_command[@]}" "DEVIATION: '${mount_folder}' is not its own mount; the qrexec block shim cannot exec/notify under /run noexec."
+         deviation_count=$((deviation_count + 1))
+         return 0
+      fi
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            "${output_command[@]}" "DEVIATION: '${mount_folder}' is noexec; the qrexec block shim cannot exec/notify."
+            deviation_count=$((deviation_count + 1))
+            ;;
+         *)
+            "${output_command[@]}" "OK: '${mount_folder}' is an executable qrexec service directory."
+            ;;
+      esac
+      return 0
+   fi
+
+   status_file_full_path="${remount_secure_runtime_dir}/${FUNCNAME[0]}"
+   if [ "${option_force}" != "true" ] && [ -e "${status_file_full_path}" ]; then
+      "${output_command[@]}" "INFO: '${mount_folder}' exec qrexec directory already set up earlier."
+      return 0
+   fi
+
+   ## Already a dedicated, executable mount -> nothing to do.
+   if findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            : ## its own mount but still noexec -> clear it via the remount below.
+            ;;
+         *)
+            "${output_command[@]}" "INFO: '${mount_folder}' already an executable mount."
+            touch "${status_file_full_path}"
+            return 0
+            ;;
+      esac
+   fi
+
+   mkdir --parents -- "${mount_folder}"
+   "${output_command[@]}" "INFO: Executing: mount --bind ${mount_folder} ${mount_folder}"
+   mount --bind "${mount_folder}" "${mount_folder}" || exit_code=104
+   "${output_command[@]}" "INFO: Executing: mount --options remount,bind,exec,nosuid,nodev ${mount_folder}"
+   mount --options "remount,bind,exec,nosuid,nodev" "${mount_folder}" || exit_code=105
+
+   touch "${status_file_full_path}"
+}
+
 _dev() {
    mount_folder="/dev"
    ## /dev should be nosuid,noexec as per:
@@ -640,6 +718,11 @@ remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
 ## tmpfs when /run is noexec so systemd can exec /run/initramfs/shutdown and the dracut
 ## shutdown hooks (incl. ram-wipe) actually run. See _run_initramfs.
 remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
+## Qubes qrexec service directory + the Qubes marker, overridable for testing. On Qubes,
+## /run/qubes-rpc holds user-sysmaint-split's executable RPC-block shim; kept executable under
+## a noexec /run so the shim can exec and notify. See _run_qubes_rpc.
+remount_secure_qubes_rpc_dir="${remount_secure_qubes_rpc_dir:-/run/qubes-rpc}"
+remount_secure_qubes_marker="${remount_secure_qubes_marker:-/usr/share/qubes/marker-vm}"
 ## Internal: the level actually enforced this run. Set by resolve_effective_level
 ## (both the 'noremountsecure' cmdline off-switch and the drop-in path), so the
 ## real-run path can read it WITHOUT a '$()' subshell and thereby keep any
@@ -834,6 +917,7 @@ main() {
    _boot_efi
    _run
    _run_initramfs
+   _run_qubes_rpc
    _dev
    _dev_shm
    _proc
