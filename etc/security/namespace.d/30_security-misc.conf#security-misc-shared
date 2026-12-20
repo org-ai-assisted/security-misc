@@ -28,6 +28,10 @@
 ## in practice the sysmaint admin. That is exactly the case this hardens.
 ## https://www.kicksecure.com/wiki/sysmaint
 
-/tmp       /run/pam/namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
+## /tmp and /dev/shm instances live on a dedicated hardened tmpfs mounted at
+## /run/pam_namespace (nosuid,nodev,noexec), not on disk. For why the path is
+## named with an underscore see run-pam_namespace.mount. /var/tmp uses an
+## on-disk instance parent so it persists across reboots.
+/tmp       /run/pam_namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
 /var/tmp   /var/tmp/tmp-inst/             user   root
-/dev/shm   /run/pam/namespace/shm-inst/   user   root
+/dev/shm   /run/pam_namespace/shm-inst/   user   root

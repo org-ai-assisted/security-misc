@@ -11,8 +11,8 @@
 override_dh_installchangelogs:
 	dh_installchangelogs changelog.upstream upstream
 
-## run-pam-namespace.mount provides the pam_namespace polyinstantiation tmpfs
-## (/run/pam/namespace). Defer its activation to the next boot instead of
+## run-pam_namespace.mount provides the pam_namespace polyinstantiation tmpfs
+## (/run/pam_namespace). Defer its activation to the next boot instead of
 ## starting/restarting it from the maintainer scripts:
 ##   - on install, dh_installtmpfiles creates the instance dirs on /run BEFORE the
 ##     mount would start; starting it then overmounts an empty tmpfs, hiding them,
@@ -27,5 +27,5 @@ override_dh_installchangelogs:
 ## -server, which have no such unit). The second call handles every OTHER unit
 ## normally and -X-excludes this one, so its one-time deferral is not undone.
 override_dh_installsystemd:
-	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade --no-restart-on-upgrade run-pam-namespace.mount
-	dh_installsystemd --exclude=run-pam-namespace.mount
+	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade --no-restart-on-upgrade run-pam_namespace.mount
+	dh_installsystemd --exclude=run-pam_namespace.mount

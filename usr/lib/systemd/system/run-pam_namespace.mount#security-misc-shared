@@ -1,0 +1,40 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+[Unit]
+Description=Hardened tmpfs for pam_namespace polyinstantiation instances
+DefaultDependencies=no
+Before=local-fs.target systemd-tmpfiles-setup.service systemd-user-sessions.service
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=tmpfs
+## Mount point uses an underscore (/run/pam_namespace), not a dash
+## (/run/pam-namespace) and not a nested dir (/run/pam/namespace), on purpose.
+## systemd names a mount unit after its Where= path, escaping it:
+## "any "/" character is replaced by "-", and all other characters which are
+## not ASCII alphanumerics, ":", "_" or "." are replaced by C-style "\x2d"
+## escapes"
+## -- systemd.unit(5), systemd 263,
+## https://www.freedesktop.org/software/systemd/man/263/systemd.unit.html
+## "_" is in that allowed set, so /run/pam_namespace escapes to the clean
+## literal run-pam_namespace.mount -- no "\x2d". A literal "-" would instead
+## force run-pam\x2dnamespace.mount. The backslash matters because our Debian
+## .install is generated (genmkfile debinstfile) and matched by dh_install's
+## glob, neither of which carries a literal backslash in a filename, so only a
+## path whose unit name needs no "\x2d" stays regen-stable (a hand-escaped dest
+## is silently reverted on the next regen).
+##   - The nested /run/pam/namespace also escapes cleanly, but reads as a dir
+##     owned by PAM under a /run/pam parent, obscuring that this is a
+##     security-misc feature; the underscore keeps the name self-describing.
+##   - No upstream PAM or distro ships a /run instance parent to match; the
+##     path is ours to name, so it is named for what it is.
+Where=/run/pam_namespace
+Type=tmpfs
+Options=nosuid,nodev,noexec,mode=0000,size=50%%
+
+[Install]
+WantedBy=local-fs.target

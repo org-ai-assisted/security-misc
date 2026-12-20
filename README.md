@@ -783,7 +783,7 @@ interfering with other account's temporary files and shared memory. All
 sessions for the same user see the same versions of these directories.
 
 - `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
-  `/run/pam/namespace`. These dirs have hardened mount options set to make it
+  `/run/pam_namespace`. These dirs have hardened mount options set to make it
   more difficult to bypass write-xor-execute hardening.
 - `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
   which persists across reboots.
@@ -794,7 +794,7 @@ See:
 - `/etc/security/namespace.d/30_security-misc.conf`
 - `/usr/libexec/security-misc/pam-namespace-init`
 - `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`
-- `/usr/lib/systemd/system/run-pam-namespace.mount`
+- `/usr/lib/systemd/system/run-pam_namespace.mount`
 - https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
 
 ### SUID / SGID removal and permission hardening
