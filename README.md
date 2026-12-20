@@ -855,7 +855,7 @@ See:
 - Forcibly powers off the system if a user-configurable "panic key sequence"
   is pressed (Ctrl+Alt+End by default).
 - Forcibly powers off the system if
-  `sudo /run/emerg-shutdown --instant-shutdown` is called.
+  `sudo /usr/bin/emerg-shutdown --instant-shutdown` is called.
 - Optional - Forcibly powers off the system if shutdown gets stuck for longer
   than a user-configurable number of seconds (30 by default). Requires tuning
   by the user to function properly, see notes in

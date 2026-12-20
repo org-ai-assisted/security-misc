@@ -44,11 +44,14 @@
  * - We use memlockd to lock systemd and all libraries it depends on into
  *   memory. It can hold its own pretty well in the event of a segfault, but
  *   if its crash handler ends up re-segfaulting, that could get ugly.
- * - We compile the utility at boot time, statically link it against all of
- *   its dependencies (really only one, glibc), and load it into /run. This
- *   allows for decent architecture independence while removing any dependency
- *   on anything that isn't in RAM, thus (hopefully!) making the process
- *   crash-immune.
+ * - We statically link the utility against its only dependency (glibc) and
+ *   install it to /usr/bin/emerg-shutdown. At startup it locks ALL of its pages
+ *   (current and future) into RAM with mlockall(MCL_CURRENT|MCL_FUTURE), so the
+ *   kernel can never evict its code or data and the root device vanishing cannot
+ *   page it back from a gone disk and crash it. This page lock -- not residence
+ *   on a tmpfs -- is what (hopefully!) makes the process crash-immune, so its
+ *   on-disk location is irrelevant. It therefore does NOT run from /run, which
+ *   security-misc's remount-secure makes noexec.
  * - Because we're static-linking against glibc, we cannot call anything
  *   defined in stdio.h. This is because glibc uses dlopen() to load iconv
  *   modules, which are used internally by glibc for locale support. Things
@@ -97,6 +100,8 @@
 #include <errno.h>
 #include <limits.h>
 #include <assert.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 
 #include "emerg-shutdown-panic-state.h"
 
@@ -1598,11 +1603,31 @@ void fifo_monitor(char **argv) {
 #ifndef EMERG_SHUTDOWN_NO_MAIN
 int main(int argc, char **argv) {
   int monitor_mode = hw_monitor_val;
+  struct rlimit memlock_limit;
 
   /* Prerequisite check */
   if (getuid() != 0) {
     print(fd_stderr, "This program must be run as root!\n");
     exit(1);
+  }
+
+  /*
+   * Lock every page (current and future) into RAM so the kernel can never evict
+   * our code or data. The root device vanishing is this program's primary
+   * trigger, and a page faulted back from a gone disk would crash us exactly
+   * then; locking the pages -- not residing on a tmpfs -- is what makes the
+   * process crash-immune, so it can run from /usr/bin instead of a noexec /run.
+   * Raise RLIMIT_MEMLOCK first in case CAP_IPC_LOCK is ever dropped; as root it
+   * is already unlimited. Best-effort, matching this feature's "highest chance of
+   * success" design: warn but keep running if locking is refused (e.g. a
+   * restricted container), rather than leaving no monitor at all. Only direct
+   * syscalls -- no stdio/iconv/NSS -- so it is safe for this static binary.
+   */
+  memlock_limit.rlim_cur = RLIM_INFINITY;
+  memlock_limit.rlim_max = RLIM_INFINITY;
+  setrlimit(RLIMIT_MEMLOCK, &memlock_limit);
+  if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
+    print(fd_stderr, "WARNING: mlockall failed; emerg-shutdown pages may be evicted if the root device vanishes!\n");
   }
 
   if (argc < 2) {
