@@ -407,6 +407,85 @@ _run() {
    remount_secure shared
 }
 
+_run_initramfs() {
+   ## systemd's shutdown-pivot (exitrd) staging dir. At poweroff systemd-shutdown
+   ## switch_roots into /run/initramfs and execs /run/initramfs/shutdown, which runs the
+   ## dracut 'shutdown' hooks -- including ram-wipe's cold-boot RAM wipe. dracut-shutdown.service
+   ## unpacks the exitrd cpio into /run/initramfs for that pivot. /run/initramfs is a plain
+   ## directory in the /run tmpfs, so once _run() makes /run noexec the pivot binary is
+   ## non-executable and systemd SILENTLY skips the whole exitrd -- the RAM wipe never runs,
+   ## no error. systemd upstream refuses to make /run noexec for exactly this class of reason:
+   ## "one problem with changing this in systemd is that generators are allowed to be placed in /run"
+   ## https://lists.ubuntu.com/archives/foundations-bugs/2022-October/483379.html
+   ## (bug 1991661, archived https://web.archive.org/web/20260722204933/https://bugs.launchpad.net/ubuntu/+source/systemd/+bug/1991661)
+   ## The exitrd runs from /run by documented contract:
+   ## "it will switch root to /run/initramfs/ and execute /shutdown. This program runs from the tmpfs mounted on /run/"
+   ## bootup(7), systemd 257. A noexec /run historically broke this (dracut 042: Mageia bug
+   ## 22516, archived https://web.archive.org/web/20240718160026/https://bugs.mageia.org/show_bug.cgi?id=22516).
+   ## Fix: give /run/initramfs its OWN exec tmpfs. noexec is a per-mount flag, so a separate
+   ## mount here stays executable regardless of /run's noexec; dracut unpacks into it and
+   ## systemd execs the pivot from it. nosuid,nodev kept; noexec deliberately omitted. Only
+   ## needed once /run is noexec (level >= 2), and only in the real root (not the dracut
+   ## initramfs phase, where the real root's shutdown is not yet this /run).
+   local mount_folder status_file_full_path live_options
+
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec -> '${remount_secure_initramfs_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="${remount_secure_initramfs_dir}"
+
+   if [ "${option_check}" = "true" ]; then
+      if ! findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+         "${output_command[@]}" "DEVIATION: '${mount_folder}' is not its own mount; the exitrd falls under /run noexec (ram-wipe skipped)."
+         deviation_count=$((deviation_count + 1))
+         return 0
+      fi
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            "${output_command[@]}" "DEVIATION: '${mount_folder}' is noexec; the shutdown pivot / ram-wipe would be skipped."
+            deviation_count=$((deviation_count + 1))
+            ;;
+         *)
+            "${output_command[@]}" "OK: '${mount_folder}' is an executable exitrd staging mount."
+            ;;
+      esac
+      return 0
+   fi
+
+   status_file_full_path="${remount_secure_runtime_dir}/${FUNCNAME[0]}"
+   if [ "${option_force}" != "true" ] && [ -e "${status_file_full_path}" ]; then
+      "${output_command[@]}" "INFO: '${mount_folder}' exec exitrd staging already set up earlier."
+      return 0
+   fi
+
+   ## Already a dedicated, executable mount -> do not stack another on top.
+   if findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            : ## shows /run's noexec (not its own exec mount) -> mount our exec tmpfs over it.
+            ;;
+         *)
+            "${output_command[@]}" "INFO: '${mount_folder}' already an executable mount."
+            touch "${status_file_full_path}"
+            return 0
+            ;;
+      esac
+   fi
+
+   mkdir --parents -- "${mount_folder}"
+   "${output_command[@]}" "INFO: Executing: mount --types tmpfs --options nosuid,nodev,mode=0755 tmpfs ${mount_folder}"
+   mount --types tmpfs --options nosuid,nodev,mode=0755 tmpfs "${mount_folder}" || exit_code=103
+
+   touch "${status_file_full_path}"
+}
+
 _dev() {
    mount_folder="/dev"
    ## /dev should be nosuid,noexec as per:
@@ -557,6 +636,10 @@ remount_secure_cmdline_file="${remount_secure_cmdline_file:-/proc/cmdline}"
 ## '_home'/'_tmp'/... markers; created only on the real remount path, never by
 ## '--check' (the audit must not write).
 remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
+## Shutdown-pivot (exitrd) staging dir, overridable for testing. Carved as its own exec
+## tmpfs when /run is noexec so systemd can exec /run/initramfs/shutdown and the dracut
+## shutdown hooks (incl. ram-wipe) actually run. See _run_initramfs.
+remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
 ## Internal: the level actually enforced this run. Set by resolve_effective_level
 ## (both the 'noremountsecure' cmdline off-switch and the drop-in path), so the
 ## real-run path can read it WITHOUT a '$()' subshell and thereby keep any
@@ -750,6 +833,7 @@ main() {
    _boot
    _boot_efi
    _run
+   _run_initramfs
    _dev
    _dev_shm
    _proc
