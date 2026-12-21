@@ -39,6 +39,11 @@ codeql-cpp:
   build-command:   "ci/codeql-build.sh"
 
 dist-ai-tests:
+  ## The remount suite's parse_level_test drives the REAL source_config
+  ## (helper-scripts' source_folder.bsh) and FATALs if it is absent; the fuzz and
+  ## root suites source helper-scripts too. Check it out so those deps resolve in
+  ## CI instead of failing on the absent installed /usr/libexec/helper-scripts.
+  helper-scripts: true
   ## Installed in BOTH the core PR container lane AND the sandbox full
   ## run (and read by the bare-runner root lane). Only deps the --core
   ## suites and the root suite need -- python3-pytest is baseline.
