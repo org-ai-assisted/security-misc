@@ -851,41 +851,8 @@ static bool panic_combo_satisfied(void) {
   return true;
 }
 
-/*
- * drain_pending_events() is defined below but is needed by check_panic_combo()'s
- * kill validation; validating_combo breaks the recursion between them
- * (check -> drain -> apply_event_batch -> check).
- */
-static void drain_pending_events(void);
-static bool validating_combo = false;
-
 /* Checks if the panic key combo has been pressed, kills the system if so. */
 static void check_panic_combo(void) {
-  if (validating_combo) {
-    /*
-     * Re-entrant hit from the validation drain below: apply_event_batch runs
-     * this on each press it applies. The outer call does the authoritative
-     * re-check, so a nested call is a no-op -- this is what stops the
-     * check -> drain -> apply -> check recursion.
-     */
-    return;
-  }
-  if (!panic_combo_satisfied()) {
-    return;
-  }
-  /*
-   * About to power the system off -- irreversible. First drain and APPLY every
-   * event still queued on each device. A key already RELEASED whose release is
-   * still queued unread (behind the 64-event per-wakeup read cap, or arrived on
-   * an already-serviced fd) leaves a stale "pressed" bit; unioned across devices
-   * it can fake the combo and fire a false shutdown. Draining APPLIES the
-   * releases (clearing the stale bits); it does NOT use EVIOCGKEY, which would
-   * flush the client queue and could drop a genuinely queued combo press. A real
-   * simultaneous hold has no queued release, so the re-check still fires.
-   */
-  validating_combo = true;
-  drain_pending_events();
-  validating_combo = false;
   if (!panic_combo_satisfied()) {
     return;
   }
@@ -925,8 +892,8 @@ static void rebuild_pollfd_list(void) {
 /*
  * Apply one already-read batch of input events to device efl_idx's key-state
  * bitmap: a press sets the bit and runs the panic-combo check, a release clears
- * it; SYN_DROPPED resyncs from the kernel per evdev docs. Shared by the main
- * per-wakeup read path and the kill-validation drain so the two cannot drift.
+ * it; SYN_DROPPED resyncs from the kernel per evdev docs. Called from the main
+ * per-wakeup full-drain read path (service_input_fd).
  */
 static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
   size_t count) {
@@ -968,27 +935,60 @@ static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
 }
 
 /*
- * Read and apply every queued event on each monitored device until its
- * O_NONBLOCK fd reports empty (read <= 0). Used by check_panic_combo()'s kill
- * validation to consume key-releases still queued this wakeup -- clearing stale
- * "pressed" bits WITHOUT EVIOCGKEY, which would flush (lose) a real combo press.
- * A device that errors mid-drain is left intact for the main loop to drop.
+ * Service one monitored device for this poll() wakeup: FULLY drain its
+ * O_NONBLOCK fd (read until EAGAIN) and apply every queued event in order. A
+ * single capped read would leave a key-release queued unread past the cap, so
+ * the key's bit would stay stale "pressed" and could union across devices into
+ * a false panic combo; full draining keeps the device's key-state current at
+ * each per-press check. Returns true and DROPS the device (close + clear its
+ * slot) on EOF or a real read error (not EAGAIN/EINTR), or on a
+ * POLLERR/POLLHUP/POLLNVAL with no data -- the caller then compacts the dropped
+ * slots and rebuilds pollfd_list.
  */
-static void drain_pending_events(void) {
-  size_t drain_idx = 0;
-  struct input_event drain_buf[64];
-  for (drain_idx = 0; drain_idx < event_fd_list_len; drain_idx++) {
-    ssize_t drain_bytes = 0;
-    if (event_fd_list[drain_idx] < 0) {
-      continue;
+static bool service_input_fd(size_t efl_idx, short revents) {
+  struct input_event svc_buf[64];
+  bool drop_dev = false;
+  if (revents & POLLIN) {
+    for (;;) {
+      ssize_t svc_bytes = read(event_fd_list[efl_idx], svc_buf,
+        sizeof(struct input_event) * 64);
+      if (svc_bytes > 0) {
+        if (((size_t)svc_bytes % sizeof(struct input_event)) != 0) {
+          drop_dev = true;
+          break;
+        }
+        apply_event_batch(efl_idx, svc_buf,
+          (size_t)svc_bytes / sizeof(struct input_event));
+        continue;
+      }
+      if (svc_bytes < 0 && errno == EINTR) {
+        continue;  /* interrupted by a swallowed signal -- retry the read */
+      }
+      if (svc_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        break;  /* fully drained -- device healthy */
+      }
+      drop_dev = true;  /* 0 (removed) or a real read error */
+      break;
     }
-    while ((drain_bytes = read(event_fd_list[drain_idx], drain_buf,
-      sizeof(struct input_event) * 64)) > 0
-      && ((size_t)drain_bytes % sizeof(struct input_event)) == 0) {
-      apply_event_batch(drain_idx, drain_buf,
-        (size_t)drain_bytes / sizeof(struct input_event));
-    }
+  } else {
+    drop_dev = true;  /* POLLERR/POLLHUP/POLLNVAL with no data: errored/removed */
   }
+  if (!drop_dev) {
+    return false;
+  }
+  if (debug_mode) {
+    print(fd_stderr, "DEBUG: Input device '");
+    print(fd_stderr, event_path_list[efl_idx]);
+    print(fd_stderr, "' errored or was removed, dropping it\n");
+  }
+  close(event_fd_list[efl_idx]);
+  free(event_path_list[efl_idx]);
+  free(event_key_state_list[efl_idx]);
+  event_fd_list[efl_idx] = -1;
+  event_path_list[efl_idx] = NULL;
+  event_key_state_list[efl_idx] = NULL;
+  event_ignoring_dropped_list[efl_idx] = false;
+  return true;
 }
 
 static void hw_monitor(int argc, char **argv) {
@@ -996,7 +996,6 @@ static void hw_monitor(int argc, char **argv) {
   size_t target_dev_list_len = 0;
   char **target_dev_name_raw_list = NULL;
   char **target_dev_list = NULL;
-  struct input_event ie_buf[64];
   int ret = 0;
   bool paranoid_mode = false;
   struct sockaddr_nl netlink_sockaddr = { 0 };
@@ -1272,37 +1271,13 @@ static void hw_monitor(int argc, char **argv) {
     /* Panic key handler */
     for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
       short revents = pollfd_list[efl_idx].revents;
-      ssize_t ieread_bytes = 0;
-
       if (!(revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
         continue;
       }
-      if (revents & POLLIN) {
-        ieread_bytes = read(event_fd_list[efl_idx], ie_buf,
-          sizeof(struct input_event) * 64);
-      }
-
-      if (!(revents & POLLIN) || ieread_bytes <= 0
-        || ((size_t)ieread_bytes % sizeof(struct input_event)) != 0) {
-        if (debug_mode) {
-          print(fd_stderr, "DEBUG: Input device '");
-          print(fd_stderr, event_path_list[efl_idx]);
-          print(fd_stderr, "' errored or was removed, dropping it\n");
-        }
-        close(event_fd_list[efl_idx]);
-        free(event_path_list[efl_idx]);
-        free(event_key_state_list[efl_idx]);
-        event_fd_list[efl_idx] = -1;
-        event_path_list[efl_idx] = NULL;
-        event_key_state_list[efl_idx] = NULL;
-        event_ignoring_dropped_list[efl_idx] = false;
+      if (service_input_fd(efl_idx, revents)) {
         input_dev_dropped = true;
         input_devs_changed = true;
-        continue;
       }
-
-      apply_event_batch(efl_idx, ie_buf,
-        (size_t)ieread_bytes / sizeof(struct input_event));
     }
 
     /* Netlink socket handler */
@@ -1567,9 +1542,9 @@ netlink_done:
        * check above never runs for it and poll() would block until some
        * unrelated event -- a held combo whose keys do not autorepeat would never
        * fire. Check here, as startup does right after enumerate_input_devices.
-       * check_panic_combo() drain-validates before it powers off, so a stale
-       * "pressed" bit on an already-monitored device cannot fake the combo
-       * against the freshly seeded hotplug device.
+       * The per-fd full drain above has already applied every queued event on
+       * the existing devices this wakeup, so their key-state is current for
+       * this cross-device check against the freshly seeded hotplug device.
        */
       check_panic_combo();
     }
