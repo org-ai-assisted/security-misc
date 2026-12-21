@@ -55,9 +55,11 @@ init() {
    most_noexec_maybe=''
    home_noexec_maybe=''
    level_opt_seen='false'
+   level_requested=''
    target_runtime_dir_uid=''
    print_config_level='false'
    print_effective_level='false'
+   set_level_requested=''
 
    if test -o xtrace ; then
       output_command=( true )
@@ -101,12 +103,10 @@ require_root_maybe() {
 }
 
 level_to_mount_options() {
-   if [ "${level_opt_seen}" = 'true' ]; then
-      "${output_command[@]}" "ERROR: only one level may be given." >&2
-      exit 1
-   else
-      level_opt_seen='true'
-   fi
+   ## Pure: set the noexec option vars for the given level (or exit for level 0).
+   ## Called only AFTER the parse loop, so a level-0 no-op cannot exit before a
+   ## conflicting option (e.g. --print-config-level) has been rejected. The
+   ## 'only one level' guard lives in the parse loop, where the level is recorded.
    case "${1:-}" in
       0)
          "${output_command[@]}" "WARNING: Not using remount-secure."
@@ -139,7 +139,12 @@ parse_options() {
    do
       case ${1:-} in
          0|1|2|3)
-            level_to_mount_options "${1}"
+            if [ "${level_opt_seen}" = 'true' ]; then
+               "${output_command[@]}" "ERROR: only one level may be given." >&2
+               exit 1
+            fi
+            level_opt_seen='true'
+            level_requested="${1}"
             shift
             ;;
          --check)
@@ -177,12 +182,19 @@ parse_options() {
             shift
             ;;
          --set-level)
-            if [ "$#" -lt '2' ]; then
+            if [ -n "${set_level_requested}" ]; then
+               "${output_command[@]}" "ERROR: --set-level was specified more than once!" >&2
+               exit 1
+            fi
+            if [ "$#" -lt '2' ] || [ -z "${2}" ]; then
                "${output_command[@]}" "ERROR: No level passed to --set-level!" >&2
                exit 1
             fi
-            set_level "${2:-}"
-            exit 0
+            ## Stored, not executed here, so the rest of the command line is still
+            ## parsed and conflicts (e.g. read-only --check) are rejected AFTER the
+            ## loop. set_level validates the level value itself.
+            set_level_requested="${2:-}"
+            shift 2
             ;;
          --)
             shift
@@ -207,11 +219,27 @@ parse_options() {
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
    [[ -v most_noexec_maybe ]] || most_noexec_maybe=""
 
+   ## --set-level is its OWN operation: it only writes the managed drop-in. Reject
+   ## any other operation on the same command line -- above all --check, which is
+   ## read-only and must never mutate config.
+   if [ -n "${set_level_requested}" ]; then
+      if [ "${option_check}" = 'true' ] || [ -n "${option_force}" ] \
+         || [ "${level_opt_seen}" = 'true' ] \
+         || [ "${print_config_level}" = 'true' ] || [ "${print_effective_level}" = 'true' ] \
+         || [ -n "${target_runtime_dir_uid}" ]; then
+         "${output_command[@]}" 'ERROR: --set-level cannot be combined with --check, --force, --runtime-dir-uid, --print-config-level, --print-effective-level, or a level argument.' >&2
+         exit 1
+      fi
+      set_level "${set_level_requested}"
+      exit 0
+   fi
+
    if [ "${level_opt_seen}" = 'true' ]; then
      if [ "${print_config_level}" = 'true' ] || [ "${print_effective_level}" = 'true' ]; then
        "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with specifying a level directly.'
        exit 1
      fi
+     level_to_mount_options "${level_requested}"
    elif [ "${print_config_level}" = 'true' ] && [ "${print_effective_level}" = 'true' ]; then
       "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with each other.'
       exit 1
@@ -325,43 +353,27 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc mountpoint_rc mountpoint_output
+   local live_options intended_rest intended_option missing findmnt_rc
 
-   ## An optional policy dir may be absent (e.g. /boot/efi on a non-EFI system) or
-   ## unreadable to a non-root --check. mountpoint(1) returns 1 -- NOT 32 -- for a
-   ## nonexistent path, so without this guard an absent /boot/efi is a false
-   ## DEVIATION. Nothing to audit -> N/A, mirroring the remount path's test -d guard.
-   if ! test -d "${mount_folder}" ; then
-      "${output_command[@]}" "N/A: '${mount_folder}' folder does not exist"
-      return 0
-   fi
-
-   mountpoint_rc=0
-   mountpoint_output="$(mountpoint -- "${mount_folder}" 2>&1)" || mountpoint_rc="$?"
-   if [ "${mountpoint_rc}" = '32' ]; then
-      "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
-      return 0
-   elif [ "${mountpoint_rc}" != '0' ]; then
-      "${output_command[@]}" "DEVIATION: error checking if '${mount_folder}' is a mountpoint (mountpoint_rc: '${mountpoint_rc}')"
-      "${output_command[@]}" "DEBUG: Output of command 'mountpoint -- ${mount_folder}':"
-      "${output_command[@]}" "${mountpoint_output}"
-      deviation_count=$((deviation_count + 1))
-      return 0
-   fi
-
+   ## Authoritative mount check via /proc/self/mountinfo (findmnt), which is
+   ## world-readable -- so a non-root '--check' (allowed; see require_root_maybe)
+   ## audits correctly even for a dir whose PARENT is not traversable, e.g.
+   ## /boot/efi under this package's own 0700 /boot. '--mountpoint' matches ONLY a
+   ## filesystem mounted exactly at this path and prints NOTHING when the path is
+   ## absent or not a mount; 'tail -n 1' takes the top of a mount stack. test -d /
+   ## mountpoint(1) are deliberately NOT used: both need directory traversal, so
+   ## under an unreadable parent they cannot distinguish an absent dir from a
+   ## present mount -- which would either false-DEVIATION an absent /boot/efi or,
+   ## worse, fail OPEN to N/A on a present but non-compliant mount.
    findmnt_rc=0
-   live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
-
-   ## Note to AI agents: findmnt always exits 1 for any error according its
-   ## manpage. Handle exit cods higher than 1 just in case, but do not handle
-   ## those codes any differently than an exit of 1. In particular, do not
-   ## attempt to handle exit code 2 specially even if findmnt's source
-   ## indicates it can exit 2.
-   ##
-   ## live_options should always contain at least "ro" or "rw".
-   if [ "${findmnt_rc}" != "0" ] || [ -z "${live_options}" ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount options (findmnt rc: '${findmnt_rc}')"
+   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
+   if [ "${findmnt_rc}" != '0' ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading the mount table (findmnt rc: '${findmnt_rc}')"
       deviation_count=$((deviation_count + 1))
+      return 0
+   fi
+   if [ -z "${live_options}" ] ; then
+      "${output_command[@]}" "N/A: '${mount_folder}' is not a mount point"
       return 0
    fi
 
@@ -746,10 +758,10 @@ remount_secure_effective_level=''
 set_level() {
    ## Record the chosen level by COPYING the matching shipped template drop-in into
    ## the managed drop-in -- not by generating it -- so the on-disk config is
-   ## byte-identical to a reviewed template. Applied on the next boot (or
-   ## immediately via 'remount-secure --force <level>'). Level 0 disables
-   ## remount-secure (it then no-ops at boot). Consumed by the sysmaint-panel GUI.
-   local level template dir
+   ## byte-identical to a reviewed template. Applied on the next boot. Level 0
+   ## disables remount-secure (it then no-ops at boot). Consumed by the
+   ## sysmaint-panel GUI.
+   local level template dir staged
    level="${1:-}"
    case "${level}" in
       0|1|2|3)
@@ -769,13 +781,40 @@ set_level() {
       exit 1
    fi
    dir="$(dirname -- "${remount_secure_managed_conf}")"
-   mkdir --parents -- "${dir}"
-   ## install(1): copy the template with an explicit world-readable 0644 mode.
-   ## '--set-level' runs as root but '--print-config-level' reads it unprivileged
-   ## (e.g. the GUI); the level is not secret.
-   install --mode=0644 -- "${template}" "${remount_secure_managed_conf}"
+   ## Create the drop-in dir with an EXPLICIT 0755 when absent, never the caller's
+   ## umask: a umask 0002 would make it 0775 (group-writable), which
+   ## source_folder.bsh rejects -- read_config then fails and silently forces level
+   ## 3, ignoring the level just set. An already-present dir is left untouched.
+   if [ ! -d "${dir}" ]; then
+      install --directory --mode=0755 -- "${dir}"
+   fi
+   ## Write ATOMICALLY: install(1) truncates its destination in place (no temp +
+   ## rename), so a failed copy (disk full, a signal) would leave the managed
+   ## drop-in truncated -- reads then fall back to level 3 and the set level is
+   ## silently lost. Stage a FIXED sibling in the same dir, then rename: 'mv' on one
+   ## filesystem is atomic, so a concurrent --print-config-level never sees a
+   ## half-written file. A fixed name (not mktemp) needs no cleanup helper --
+   ## install overwrites it each run, errexit aborts before the rename on a failed
+   ## copy (managed drop-in untouched), and the '.tmp' suffix is not a '*.conf' so
+   ## source_config never reads a stale stage. 0644: --set-level runs as root but
+   ## --print-config-level reads it unprivileged (e.g. the GUI); it is not secret.
+   staged="${remount_secure_managed_conf}.tmp"
+   install --mode=0644 -- "${template}" "${staged}"
+   mv --force -- "${staged}" "${remount_secure_managed_conf}"
    "${output_command[@]}" "INFO: remount-secure level set to '${level}' in '${remount_secure_managed_conf}' (copied from '${template}')."
-   "${output_command[@]}" "INFO: A reboot is required for the change to take effect (or run 'remount-secure --force ${level}')."
+   ## Verify the written level actually determines the configured level: a
+   ## higher-sorting /etc drop-in, or ANY /usr/local/etc drop-in (sourced after
+   ## /etc), overrides remount_secure_level -- so the written level need not be the
+   ## effective one. read_config sets remount_secure_effective_level to the resolved
+   ## config level.
+   read_config
+   if [ "${remount_secure_effective_level}" != "${level}" ]; then
+      "${output_command[@]}" "WARNING: another drop-in overrides this; the effective configured level is '${remount_secure_effective_level}', not '${level}'. Review '${remount_secure_config_list_str}'." >&2
+   fi
+   ## No '--force' shortcut here on purpose: 'remount-secure --force 0' is a no-op,
+   ## and lowering a level cannot clear an already-applied noexec via remount. A
+   ## reboot is the only reliable way to apply ANY level change.
+   "${output_command[@]}" "INFO: A reboot is required for the change to take effect."
 }
 
 read_config() {
