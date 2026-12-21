@@ -45,6 +45,10 @@ init() {
    running_as_root='false'
    most_noexec_maybe=''
    home_noexec_maybe=''
+   level_opt_seen='false'
+   target_runtime_dir_uid=''
+   print_config_level='false'
+   print_effective_level='false'
 
    if test -o xtrace ; then
       output_command=( true )
@@ -88,8 +92,12 @@ require_root_maybe() {
 }
 
 level_to_mount_options() {
-   ## Called exactly once per run (parse_options rejects more than one level),
-   ## after init() has zeroed the level-gated noexec flags.
+   if [ "${level_opt_seen}" = 'true' ]; then
+      "${output_command[@]}" "ERROR: only one level may be given." >&2
+      exit 1
+   else
+      level_opt_seen='true'
+   fi
    case "${1:-}" in
       0)
          "${output_command[@]}" "WARNING: Not using remount-secure."
@@ -120,74 +128,85 @@ parse_options() {
 
    while :
    do
-       case ${1:-} in
-           0|1|2|3)
-               ## A level is a single value. Reject a second one instead of
-               ## silently picking a winner; record it and apply once after the
-               ## loop so a leading '0' cannot opt out before a later level is
-               ## seen.
-               if [ "${parsed:-false}" = 'true' ]; then
-                  "${output_command[@]}" "ERROR: only one level may be given." >&2
-                  exit 1
-               fi
-               level_arg="${1}"
-               parsed=true
-               shift
-               ;;
-           --check)
-               "${output_command[@]}" "INFO: --check (audit only)"
-               option_check=true
-               shift
-               ;;
-           --force)
-               "${output_command[@]}" "INFO: --force"
-               option_force=true
-               shift
-               ;;
-           --)
-               shift
-               break
-               ;;
-           -*)
-               "${output_command[@]}" "ERROR: unknown option: ${1}" >&2
+      case ${1:-} in
+         0|1|2|3)
+            level_to_mount_options "${1}"
+            shift
+            ;;
+         --check)
+            "${output_command[@]}" "INFO: --check (audit only)"
+            option_check=true
+            shift
+            ;;
+         --force)
+            "${output_command[@]}" "INFO: --force"
+            option_force=true
+            shift
+            ;;
+         --runtime-dir-uid)
+            if [ -n "${target_runtime_dir_uid}" ]; then
+               "${output_command[@]}" "ERROR: --runtime-dir was specified more than once!" >&2
                exit 1
-               ;;
-           *)
-               if [ -n "${1:-}" ]; then
-                  "${output_command[@]}" "ERROR: unexpected argument: ${1}" >&2
-                  exit 1
-               fi
-               break
-               ;;
-       esac
+            fi
+            if [ "$#" -lt '2' ]; then
+               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir!" >&2
+               exit 1
+            fi
+            if [ "${2:-}" = '' ] || [[ "${2:-}" == *[!0-9]* ]]; then
+               "${output_command[@]}" "ERROR: Runtime dir UID is not an integer!" >&2
+               exit 1
+            fi
+            target_runtime_dir_uid="${2:-}"
+            shift 2
+            ;;
+         --print-config-level)
+            print_config_level='true'
+            ;;
+         --print-effective-level)
+            print_effective_level='true'
+            ;;
+         --)
+            shift
+            break
+            ;;
+         -*)
+            "${output_command[@]}" "ERROR: unknown option: ${1}" >&2
+            exit 1
+            ;;
+         *)
+            if [ -n "${1:-}" ]; then
+               "${output_command[@]}" "ERROR: unexpected argument: ${1}" >&2
+               exit 1
+            fi
+            break
+            ;;
+      esac
    done
 
    [[ -v option_check ]] || option_check=false
    [[ -v option_force ]] || option_force=""
-   [[ -v parsed ]] || parsed=false
-   [[ -v level_arg ]] || level_arg=""
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
    [[ -v most_noexec_maybe ]] || most_noexec_maybe=""
 
-   ## Apply the single explicit level if one was given; otherwise (the dracut and
-   ## manual 'remount-secure' path with no level) resolve it from the drop-in
-   ## configuration, honoring the 'noremountsecure' kernel-cmdline debug
-   ## off-switch. level_to_mount_options 0 exits, so only levels 1-3 reach the
-   ## summary below.
-   if [ "${parsed}" = 'true' ]; then
-      level_to_mount_options "${level_arg}"
+   if [ "${level_opt_seen}" = 'true' ]; then
+     if [ "${print_config_level}" = 'true' ] || [ "${print_effective_level}" = 'true' ]; then
+       "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with specifying a level directly.'
+       exit 1
+     fi
+   elif [ "${print_config_level}" = 'true' ] && [ "${print_effective_level}" = 'true' ]; then
+      "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with each other.'
+      exit 1
+   elif [ "${print_config_level}" = 'true' ]; then
+      read_config
+      printf '%s\n' "${remount_secure_effective_level}"
+      exit 0
+   elif [ "${print_effective_level}" = 'true' ]; then
+      resolve_effective_level
+      printf '%s\n' "${remount_secure_effective_level}"
+      exit 0
    else
-      ## Resolve in the MAIN shell (NOT a '$()' subshell) so a drop-in '*.conf'
-      ## sourced during level resolution can also redefine the mount-helper
-      ## functions (e.g. '_opt', '_home') before the dispatch below runs, letting
-      ## an admin customize per-mountpoint options. Side effects are intentional
-      ## here; a broken root-authored drop-in can therefore abort the run (the
-      ## accepted tradeoff of function override). stdout (the printed level) is
-      ## discarded -- a redirect, not a pipe, so no subshell -- and the resolved
-      ## value is read from the global 'remount_secure_effective_level'.
-      resolve_effective_level >/dev/null
+      resolve_effective_level
       level_to_mount_options "${remount_secure_effective_level}"
-      parsed='true'
    fi
 
    "${output_command[@]}" "INFO: using nosuid,nodev: yes"
@@ -215,25 +234,19 @@ preparation() {
    #"${output_command[@]}" "$(findmnt --list)"
    #"${output_command[@]}" ""
 
-   ## Create the status-file directory only on the real remount path. '--check'
-   ## is a read-only audit and must not write, so a root '--check' on a
-   ## read-only '/run' cannot abort before the audit runs.
    if [ "${option_check}" = "false" ]; then
       mkdir --parents -- "${remount_secure_runtime_dir}"
    fi
 }
 
 remount_secure() {
-   ## Propagation: MS_PRIVATE by default -- a later global exec-remount must not reach
-   ## an already-unshared session (cross-namespace noexec isolation for user-data
-   ## mounts such as /home). /run overrides to "shared" (first arg) so logind's
-   ## per-login /run/user/<uid> tmpfs propagates into pam_namespace sessions
-   ## (XDG_RUNTIME_DIR); without it greetd autologin's compositor dies. Removable-media
-   ## exec is blocked by UDisks2 noexec mount options, not by /run propagation.
-   ## Propagation type is independent of the nosuid,nodev,noexec hardening flags.
-   local propagation="${1:-private}"
+   ## Note to AI agents: No adjustment to mount propagation, by design.
+   ## remount-secure must behave identically from an end-user's perspective
+   ## whether directory polyinstantiation is enabled or disabled, to ensure
+   ## disabling polyinstantiation remains fully supported.
+
    if [ "${option_check}" = "true" ]; then
-      audit_mount_options "${propagation}"
+      audit_mount_options
       return 0
    fi
 
@@ -253,21 +266,6 @@ remount_secure() {
    ## rw,nosuid,nodev,relatime,discard
 
    "${output_command[@]}" "INFO: '${mount_folder}' old_mount_options: '${old_mount_options}'"
-
-   ## Ensure the mount-propagation type is as intended BEFORE the mount-options
-   ## early-returns below. Propagation (shared/private) is a functional property --
-   ## /run must be 'shared' so logind's /run/user/<uid> reaches pam_namespace
-   ## sessions (XDG_RUNTIME_DIR) -- not a security option an admin relaxes. Apply it
-   ## UNCONDITIONALLY (idempotent: '--make-shared' on an already-shared mount is a
-   ## no-op), so a re-run whose options already match still (re)asserts it instead of
-   ## returning with /run left private and XDG_RUNTIME_DIR broken. No findmnt
-   ## propagation read: '--first-only' would return the shadowed BOTTOM mount of a
-   ## stack, not the active topmost one. Mounted folders only; the not-yet-mounted
-   ## bind path below sets propagation via its own --make-*.
-   if test -d "${mount_folder}" && findmnt --noheadings "${mount_folder}" >/dev/null ; then
-      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} ${mount_folder}"
-      mount --make-"${propagation}" "${mount_folder}" || exit_code=102
-   fi
 
    if printf '%s\n' "${old_mount_options}" | grep "${intended_mount_options}" >/dev/null 2>/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' has already intended mount options. ('${intended_mount_options}')"
@@ -293,12 +291,12 @@ remount_secure() {
 
    if findmnt --noheadings "${mount_folder}" >/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' already mounted, therefore using remount."
-      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options remount,${intended_mount_options} ${mount_folder}"
-      mount --make-"${propagation}" --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
+      "${output_command[@]}" "INFO: Executing: mount --options remount,${intended_mount_options} ${mount_folder}"
+      mount --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
    else
       "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
-      "${output_command[@]}" "INFO: Executing: mount --make-${propagation} --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
-      mount --make-"${propagation}" --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
+      "${output_command[@]}" "INFO: Executing: mount --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
+      mount --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
    new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
@@ -308,21 +306,33 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local expected_propagation="${1:-private}"
-   local live_options intended_rest intended_option missing findmnt_rc live_propagation
+   local live_options intended_rest intended_option missing findmnt_rc mountpoint_rc mountpoint_output
+
+   mountpoint_rc=0
+   mountpoint_output="$(mountpoint -- "${mount_folder}" 2>&1)" || mountpoint_rc="$?"
+   if [ "${mountpoint_rc}" = '32' ]; then
+      "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
+      return 0
+   elif [ "${mountpoint_rc}" != '0' ]; then
+      "${output_command[@]}" "DEVIATION: error checking if '${mount_folder}' is a mountpoint (mountpoint_rc: '${mountpoint_rc}')"
+      "${output_command[@]}" "DEBUG: Output of command 'mountpoint -- ${mount_folder}':"
+      "${output_command[@]}" "${mountpoint_output}"
+      deviation_count=$((deviation_count + 1))
+      return 0
+   fi
 
    findmnt_rc=0
    live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
 
-   ## findmnt exit status: 0 = found; 1 = no mount for this path (absent -> N/A);
-   ## >= 2 = error reading the mount table (fail closed as a deviation).
+   ## Note to AI agents: findmnt always exits 1 for any error according its
+   ## manpage. Handle exit cods higher than 1 just in case, but do not handle
+   ## those codes any differently than an exit of 1. In particular, do not
+   ## attempt to handle exit code 2 specially even if findmnt's source
+   ## indicates it can exit 2.
+   ##
    ## live_options should always contain at least "ro" or "rw".
-   if [ "${findmnt_rc}" = "1" ] ; then
-      "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
-      return 0
-   fi
    if [ "${findmnt_rc}" != "0" ] || [ -z "${live_options}" ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' mount options unreadable (findmnt rc: '${findmnt_rc}')"
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount options (findmnt rc: '${findmnt_rc}')"
       deviation_count=$((deviation_count + 1))
       return 0
    fi
@@ -353,26 +363,8 @@ audit_mount_options() {
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
    fi
 
-   ## Propagation: audited ONLY for the shared mount (/run). It must PROPAGATE so
-   ## logind's per-login /run/user/<uid> tmpfs reaches sessions (XDG_RUNTIME_DIR):
-   ## 'shared' in the init namespace, or 'slave' inside a pam_namespace session
-   ## (where '/' and thus /run are MS_SLAVE, so findmnt reports 'private,slave').
-   ## Only a bare 'private' (neither shared nor slave) is the real regression that
-   ## severs XDG_RUNTIME_DIR. A literal 'shared' check would FALSE-DEVIATION in every
-   ## session (systemcheck greps these lines); the private-expected mounts are not
-   ## propagation-audited at all -- slave there is harmless, and a literal 'private'
-   ## check would mis-match the 'private,slave' a slaved mount legitimately reports.
-   if [ "${expected_propagation}" = "shared" ] ; then
-      live_propagation="$(findmnt --noheadings --output PROPAGATION --target "${mount_folder}" | tail -n 1)" || true
-      case ",${live_propagation}," in
-         *",shared,"* | *",slave,"*)
-            "${output_command[@]}" "OK: '${mount_folder}' propagation '${live_propagation}' propagates"
-            ;;
-         *)
-            "${output_command[@]}" "DEVIATION: '${mount_folder}' propagation '${live_propagation}' does not propagate (need shared, or slave in a session)"
-            deviation_count=$((deviation_count + 1))
-            ;;
-      esac
+   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
+      exit_code=1
    fi
 }
 
@@ -392,19 +384,8 @@ _boot_efi() {
 _run() {
    mount_folder="/run"
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
-   ## /run is MS_SHARED so logind's per-login /run/user/<uid> tmpfs propagates into
-   ## pam_namespace sessions -- XDG_RUNTIME_DIR, without which greetd autologin's
-   ## compositor dies. /run/user/<uid> noexec is applied by the user-runtime-dir PAM
-   ## hook in each login session's OWN namespace (and in the init namespace by the
-   ## ExecStartPost hook); it does NOT cover a namespace that unshared BEFORE the
-   ## per-user dir was mounted (a cron/non-interactive session, or a lingering
-   ## process) -- the kernel never propagates remount flag changes, so such a
-   ## namespace keeps the propagated mount executable. Accepted, documented residual
-   ## gap; see pam-remount-run-user-noexec. Removable media is mounted by UDisks2 (at
-   ## /media on Debian, not under /run) and hardened by its own noexec mount options,
-   ## independent of /run propagation.
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
-   remount_secure shared
+   remount_secure
 }
 
 _dev() {
@@ -423,10 +404,6 @@ _dev_shm() {
 
 _proc() {
    mount_folder="/proc"
-   ## Safe subset. procfs has no suid files, no device nodes and no executable regular
-   ## files; /proc/self/exe is a symlink to the real binary, so noexec does not block
-   ## re-exec. hidepid=2,gid=proc is deliberately NOT set here: it breaks pkexec/polkit
-   ## process lookup (the reason proc-hidepid.service stays disabled).
    intended_mount_options="nosuid,nodev,noexec"
    remount_secure
 }
@@ -457,9 +434,6 @@ _var_log() {
 
 _var_cache() {
    mount_folder="${NEWROOT}/var/cache"
-   ## noexec here is intended. vbox-guest-installer (vm-config-dist) extracts and
-   ## runs the VirtualBox Guest Additions installer from /var/lib/vm-config-dist
-   ## (exec-allowed), not /var/cache, so a noexec /var/cache does not break it.
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
@@ -524,17 +498,16 @@ _etc() {
    remount_secure
 }
 
+handle_runtime_dir_uid() {
+   mount_folder="/run/user/${target_runtime_dir_uid}"
+   intended_mount_options="nosuid,nodev${most_noexec_maybe}"
+   remount_secure
+}
+
 end() {
    ## Debugging.
    #"${output_command[@]}" "INFO: 'findmnt --list' output at the END."
    #"${output_command[@]}" "$(findmnt --list)"
-
-   ## Fail closed on any audited deviation (missing option or unreadable mount).
-   ## Computed once here, after every mountpoint, so an early return in the
-   ## per-mount audit cannot bypass the failing exit.
-   if [ "${deviation_count}" -gt 0 ] ; then
-      exit_code=1
-   fi
 
    "${output_command[@]}" ""
    "${output_command[@]}" "INFO: exit_code: ${exit_code}"
@@ -542,48 +515,23 @@ end() {
    exit "${exit_code}"
 }
 
-## Drop-in configuration directories (system + local admin). Overridable via
-## environment for testing. The default level is hardcoded; drop-ins override it.
-remount_secure_etc_dropin_dir="${remount_secure_etc_dropin_dir:-/etc/remount-secure.d}"
-remount_secure_local_dropin_dir="${remount_secure_local_dropin_dir:-/usr/local/etc/remount-secure.d}"
-## Written by '--set-level'. A later '/usr/local/etc' drop-in or a
-## higher-numbered admin drop-in can still override it (last sourced wins).
-remount_secure_managed_conf="${remount_secure_managed_conf:-${remount_secure_etc_dropin_dir}/40_managed.conf}"
-## Default when no drop-in sets 'remount_secure_level' (enabled at level 3).
+remount_secure_config_list_str="${remount_secure_config_list_str:-'/etc/remount-secure.d;/usr/local/etc/remount-secure.d'}"
 remount_secure_default_level="${remount_secure_default_level:-3}"
-## Kernel command line source (overridable for testing).
 remount_secure_cmdline_file="${remount_secure_cmdline_file:-/proc/cmdline}"
-## Runtime status-file directory (overridable for testing). Holds the per-mount
-## '_home'/'_tmp'/... markers; created only on the real remount path, never by
-## '--check' (the audit must not write).
 remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
-## Internal: the level actually enforced this run. Set by resolve_effective_level
-## (both the 'noremountsecure' cmdline off-switch and the drop-in path), so the
-## real-run path can read it WITHOUT a '$()' subshell and thereby keep any
-## function/variable overrides a drop-in made while it was sourced.
 remount_secure_effective_level=''
 
-read_dropin_level() {
-   ## Print the drop-in-configured level (0-3); defaults to
-   ## remount_secure_default_level. The trusted '*.conf' fragments are sourced
-   ## via the shared, hardened 'source_config' helper (ownership/mode/symlink
-   ## checks plus 'bash -n'); later directories and files win. Full-OS only: the
-   ## dracut initramfs lacks helper-scripts and reaches remount-secure via an
-   ## explicit argv level instead, so this is never used there.
-   local source_folder_helper level
+read_config() {
+   local source_folder_helper level config_list
    source_folder_helper="${HELPER_SCRIPTS_PATH:-}/usr/libexec/helper-scripts/source_folder.bsh"
    remount_secure_level=''
    if [ -r "${source_folder_helper}" ]; then
       # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/source_folder.bsh
       source "${source_folder_helper}"
-      if ! source_config "${remount_secure_etc_dropin_dir}" "${remount_secure_local_dropin_dir}"; then
+      IFS=';' read -r -a config_list <<< "${remount_secure_config_list_str}"
+      if ! source_config "${config_list[@]}"; then
          printf '%s\n' "$0: WARNING: reading remount-secure drop-in configuration failed; using the most restrictive level 3." >&2
-         ## Fail closed to the hardcoded most-restrictive level. A failed read can
-         ## leave partial or inconsistent state in both remount_secure_level and
-         ## remount_secure_default_level (fragments are sourced into this shell),
-         ## so derive the fallback from neither: emit the literal and return.
          remount_secure_effective_level=3
-         printf '%s\n' 3
          return 0
       fi
    fi
@@ -597,13 +545,9 @@ read_dropin_level() {
          ;;
    esac
    remount_secure_effective_level="${level}"
-   printf '%s\n' "${level}"
 }
 
 resolve_effective_level() {
-   ## The level actually enforced at boot: the 'noremountsecure' kernel-cmdline
-   ## debug off-switch wins (level 0, to recover from an exec-related boot
-   ## problem), otherwise the drop-in configuration.
    local cmdline
    cmdline=''
    if [ -r "${remount_secure_cmdline_file}" ]; then
@@ -614,159 +558,42 @@ resolve_effective_level() {
    case " ${cmdline} " in
       *" noremountsecure "*)
          remount_secure_effective_level=0
-         printf '%s\n' 0
          return 0
          ;;
    esac
-   read_dropin_level
-}
-
-get_level() {
-   ## Print the configured remount-secure level (0-3) for GUIs/CLIs (e.g.
-   ## sysmaint-panel). Reports the persistent drop-in level, not the transient
-   ## 'noremountsecure' debug override.
-   read_dropin_level
-}
-
-set_level() {
-   ## Record the chosen level in a managed drop-in. Applied on the next boot (or
-   ## immediately via 'remount-secure --force <level>'). Level 0 disables
-   ## remount-secure (it then no-ops at boot).
-   local level dir tmp
-   level="${1:-}"
-   case "${level}" in
-      0|1|2|3)
-         ;;
-      *)
-         printf '%s\n' "ERROR: invalid level '${level}', expected 0, 1, 2, or 3." >&2
-         exit 1
-         ;;
-   esac
-
-   dir="$(dirname -- "${remount_secure_managed_conf}")"
-   mkdir --parents -- "${dir}"
-   tmp="$(mktemp -- "${remount_secure_managed_conf}.XXXXXX")"
-   {
-      printf '%s\n' '## Copyright (C) 2025 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>'
-      printf '%s\n' '## See the file COPYING for copying conditions.'
-      printf '%s\n' '##'
-      printf '%s\n' "## Managed by 'remount-secure --set-level'. Do not edit by hand."
-      printf '%s\n' '## https://www.kicksecure.com/wiki/Noexec'
-      printf '%s\n' "remount_secure_level=${level}"
-   } > "${tmp}"
-   ## World-readable: '--set-level' runs as root but '--get-level' is read
-   ## unprivileged (e.g. by the GUI), and mktemp creates 0600. The level is not
-   ## secret.
-   chmod 0644 -- "${tmp}"
-   mv -- "${tmp}" "${remount_secure_managed_conf}"
-   printf '%s\n' "INFO: remount-secure level set to '${level}' in '${remount_secure_managed_conf}'."
-   printf '%s\n' "INFO: A reboot is required for the change to take effect (or run 'remount-secure --force ${level}')."
-}
-
-runtime_dir() {
-   ## Harden the per-user XDG_RUNTIME_DIR (/run/user/<uid>) that systemd-logind
-   ## mounts per login. logind hardcodes nosuid,nodev (never noexec) and offers no
-   ## option for it, so this is invoked from an ExecStartPost drop-in on
-   ## user-runtime-dir@.service, AFTER logind has mounted and chowned the dir.
-   ## Runs per login against a FRESH tmpfs, so it always remounts (no status-file
-   ## skip, unlike the boot-time dispatch). noexec is added only at level >= 2
-   ## (matching /run); logind's nosuid,nodev already cover levels 0-1, so there is
-   ## nothing to add below 2. The 'noremountsecure' cmdline off-switch (-> level 0)
-   ## disables it too, via resolve_effective_level.
-   local uid effective_level
-   uid="${1:-}"
-   ## '%i' from the unit is the uid; require it numeric before it reaches a mount path.
-   case "${uid}" in
-      ''|*[!0-9]*)
-         printf '%s\n' "$0: ERROR: --runtime-dir requires a numeric uid, got '${uid}'." >&2
-         exit 1
-         ;;
-   esac
-   if [ "$(id -u)" != "0" ]; then
-      printf '%s\n' "$0: ERROR: --runtime-dir must run as root." >&2
-      exit 1
-   fi
-   effective_level="$(resolve_effective_level)"
-   if [ "${effective_level}" -lt 2 ]; then
-      printf '%s\n' "$0: INFO: level ${effective_level}: /run/user/${uid} kept at logind's nosuid,nodev (noexec starts at level 2)."
-      return 0
-   fi
-   if ! findmnt --noheadings -- "/run/user/${uid}" >/dev/null 2>&1 ; then
-      printf '%s\n' "$0: INFO: /run/user/${uid} not mounted; nothing to remount." >&2
-      return 0
-   fi
-   ## This noexec hardens the INIT-namespace view of /run/user/<uid> only. The kernel
-   ## propagates mount/unmount EVENTS across shared peers, never remount flag changes,
-   ## so it does NOT reach an already-unshared login session's own copy -- a kernel
-   ## limitation, not specific to this design. Each login session's OWN namespace is
-   ## hardened separately by the per-session PAM hook (pam_exec remount inside the
-   ## unshared session). A namespace that unshared BEFORE this mount existed (a
-   ## cron/non-interactive session, or a lingering process) is reached by neither hook
-   ## and keeps the mount executable -- the documented residual gap (see
-   ## pam-remount-run-user-noexec). Do NOT touch propagation here: a --make-* would
-   ## disturb XDG_RUNTIME_DIR (now that /run is MS_SHARED, the per-login mount reaches
-   ## sessions by ordinary propagation).
-   printf '%s\n' "$0: INFO: Executing: mount --options remount,nosuid,nodev,noexec /run/user/${uid}"
-   mount --options "remount,nosuid,nodev,noexec" "/run/user/${uid}"
+   read_config
 }
 
 main() {
-   ## Configuration subcommands (full OS only; never used in dracut, which
-   ## invokes 'remount-secure <level>' directly).
-   case "${1:-}" in
-      --runtime-dir)
-         ## Per-login hardening of /run/user/<uid>, from the
-         ## user-runtime-dir@.service ExecStartPost drop-in. Single mountpoint, not
-         ## the full boot-time dispatch.
-         shift
-         runtime_dir "${1:-}"
-         exit 0
-         ;;
-      --get-level)
-         get_level
-         exit 0
-         ;;
-      --get-effective-level)
-         ## The level ACTUALLY enforced at boot: the 'noremountsecure' kernel
-         ## cmdline off-switch (-> 0) wins over the drop-in configuration. A
-         ## status check (systemcheck) must use this, not '--get-level', or a
-         ## 'noremountsecure' boot reports the persistent level while hardening is
-         ## actually off.
-         resolve_effective_level
-         exit 0
-         ;;
-      --set-level)
-         shift
-         set_level "${1:-}"
-         exit 0
-         ;;
-   esac
-
    init
    parse_options "$@"
    require_root_maybe
    preparation
 
-   _boot
-   _boot_efi
-   _run
-   _dev
-   _dev_shm
-   _proc
-   _sys
-   _tmp
-   _var_tmp
-   _var_log
-   _var_cache
-   _var
-   _usr
-   _home
-   _root
-   _srv
-   _media
-   _mnt
-   _opt
-   _etc
+   if [ -n "${target_runtime_dir_uid}" ]; then
+      handle_runtime_dir_uid
+   else
+      _boot
+      _boot_efi
+      _run
+      _dev
+      _dev_shm
+      _proc
+      _sys
+      _tmp
+      _var_tmp
+      _var_log
+      _var_cache
+      _var
+      _usr
+      _home
+      _root
+      _srv
+      _media
+      _mnt
+      _opt
+      _etc
+   fi
 
    end
 }

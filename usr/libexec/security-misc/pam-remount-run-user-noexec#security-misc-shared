@@ -1,33 +1,15 @@
 #!/bin/bash -p
 
-## Copyright (C) 2019 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
-## AI-Assisted
+## Reapplies remount-secure hardening to /run/user/UID when dir
+## polyinstantiation is enabled.
+##
+## Note: pam-namespace conf files support a 'mntopts' setting, but this would
+## ignore remount-secure configuration and is therefore not used.
 
-## Per-session noexec for XDG_RUNTIME_DIR (/run/user/<uid>) -- the SESSION counterpart
-## to the init-namespace user-runtime-dir@.service ExecStartPost hook. logind mounts
-## that tmpfs nosuid,nodev (never noexec, no config knob), leaving it the one
-## user-writable directory where exec still works once remount-secure has noexec'd
-## /home, /tmp, /run, etc.
-##
-## Invoked by a pam_exec session line (pam-config runtime-dir-noexec-security-misc)
-## ordered AFTER pam_systemd (so logind has mounted /run/user/<uid>) and AFTER
-## pam_namespace (so this runs INSIDE the session's own unshared mount namespace).
-## The remount is confined to that namespace: the kernel never propagates remount
-## flag changes to a mount's peers or master, so it hardens only this session and
-## cannot disturb the init namespace or other sessions. The init-namespace view is
-## hardened separately by the ExecStartPost hook. Both callers share one policy
-## source: 'remount-secure --runtime-dir <uid>'.
-##
-## DOCUMENTED RESIDUAL GAP (verified empirically, kernel-level): because /run is
-## MS_SHARED, a mount namespace that unshared BEFORE logind mounted /run/user/<uid>
-## -- a cron / non-interactive session, or a lingering process from a logged-out
-## session (KillUserProcesses=no) -- receives the propagated per-user tmpfs WITHOUT
-## noexec and is reached by neither this hook nor the ExecStartPost one, so it keeps
-## /run/user/<uid> executable. No remount can fix that (flag changes do not
-## propagate); only logind mounting it noexec at creation would, and it offers no
-## such option. This hook therefore covers interactive logins, not those cases.
+## AI-Assisted
 
 set -o errexit
 set -o nounset
@@ -37,41 +19,15 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
-## pam_exec runs this as root and passes the PAM environment, which pam_exec(8)
-## documents as potentially caller-controlled. Bash evaluates several of those
-## variables at interpreter STARTUP -- before any line here could unset them:
-## BASH_ENV / ENV source a file; SHELLOPTS=xtrace + PS4 run a command substitution;
-## BASH_FUNC_* export shell functions that shadow later command names. The '-p' on
-## the shebang makes bash ignore ALL of these at startup (privileged mode), and the
-## pam-config entry adds 'seteuid' so this runs with ruid==euid==0 -- bash would
-## otherwise drop euid to a setuid caller's ruid (e.g. under 'su'), making the root
-## remount below silently fail. A pinned PATH plus absolute '/usr/bin/id' /
-## '/usr/bin/env' defeats PATH / function-shadow games; remount-secure is invoked
-## with an empty environment so no inherited HELPER_SCRIPTS_PATH / remount_secure_* /
-## BASH_ENV can redirect what it reads as root. Residual (defense-in-depth, not a live
-## privesc): the dynamic linker honors LD_PRELOAD when this non-setuid script starts as
-## root (ruid==euid, so the kernel leaves AT_SECURE unset) and '-p' cannot stop it --
-## ld.so runs before bash. But pam_exec populates the child environment from
-## pam_getenvlist(3), NOT the caller's environ, and that list carries no user-controlled
-## LD_PRELOAD on Debian/Kicksecure: pam_env runs with user_readenv off (~/.pam_environment
-## ignored), sshd sets no 'AcceptEnv LD_*', and su/sudo do not pam_putenv it. Injecting it
-## therefore needs a root-level PAM misconfiguration, unreachable by an unprivileged user.
-## PAM_TYPE / PAM_USER (set by pam_exec itself) are the only inherited values used.
+## This script runs effectively SUID-root, therefore lock down $PATH for
+## safety.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-## Session open only; nothing to harden on close.
 [ "${PAM_TYPE:-}" = "open_session" ] || exit 0
 
-## PAM_USER is the authenticated login name set by libpam. Resolve to a numeric uid.
-## A lookup miss must not block the login (fail open on availability).
 user="${PAM_USER:-}"
 [ -n "${user}" ] || exit 0
 uid="$(/usr/bin/id --user -- "${user}" 2>/dev/null)" || exit 0
 
-## INFO output duplicates the init-namespace hook's journal; keep the login path
-## quiet. A genuine mount error still reaches stderr, which pam_exec logs (optional,
-## so it never blocks login). 'env --ignore-environment' hands remount-secure a clean
-## environment (PATH only) so no caller-controlled variable reaches the root process.
-## Last command: its exit status becomes the script's.
 /usr/bin/env --ignore-environment PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-   /usr/bin/remount-secure --runtime-dir "${uid}" >/dev/null
+   /usr/bin/remount-secure --runtime-dir-uid "${uid}" >/dev/null

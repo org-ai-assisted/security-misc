@@ -1,0 +1,23 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+[Unit]
+Description=Hardened tmpfs for pam_namespace polyinstantiation instances
+DefaultDependencies=no
+Before=local-fs.target systemd-tmpfiles-setup.service systemd-user-sessions.service
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=tmpfs
+## WARNING: Do not rename this directory pam-namespace, this would require the
+## filename to change to run-pam\x2dnamespace.mount for systemd to accept it,
+## which is hard to read and can cause parsing issues.
+Where=/run/pam_namespace
+Type=tmpfs
+Options=nosuid,nodev,noexec,mode=0000,size=50%%
+
+[Install]
+WantedBy=local-fs.target

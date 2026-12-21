@@ -606,28 +606,9 @@ See:
 ## Restrictive mount options
 
 A systemd service is triggered on boot to remount all sensitive partitions and
-directories with significantly more secure hardened mount options. Since this
-would require manual tuning for a given specific system, we handle it by
-creating a very solid configuration file for that very system on package
-installation.
-
-Enabled by default at level 3. Sensitive mount points are remounted `nosuid`
-and `nodev`, plus `noexec` wherever that does not break required functionality.
-The configured level controls how far `noexec` reaches:
-
-- level 1: `nosuid,nodev` only.
-- level 2: adds `noexec` to most mount points (for example `/tmp`, `/var/tmp`,
-  `/run`, `/dev/shm`).
-- level 3: additionally adds `noexec` to `/home` and `/root`.
-
-`noexec` is never applied to every mount point: mount points where executables
-legitimately live keep exec on purpose even at level 3 (for example `/usr`,
-`/var`, `/opt`, `/etc`). A few are always `noexec` regardless of level (for
-example `/boot`, `/dev`, `/var/log`).
-
-Change the level with `remount-secure --set-level N` (0-3; effective on the next
-boot, or immediately via `remount-secure --force N`). The `noremountsecure`
-kernel parameter is a one-boot debug off-switch, equivalent to level 0.
+directories with significantly more secure hardened mount options. By default,
+this remounts directories with `nosuid`, `nodev`, and `noexec` options wherever
+possible.
 
 - https://www.kicksecure.com/wiki/Dev/remount-secure
 - https://github.com/Kicksecure/security-misc/issues/157
@@ -783,7 +764,7 @@ interfering with other account's temporary files and shared memory. All
 sessions for the same user see the same versions of these directories.
 
 - `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
-  `/run/pam/namespace`. These dirs have hardened mount options set to make it
+  `/run/pam_namespace`. These dirs have hardened mount options set to make it
   more difficult to bypass write-xor-execute hardening.
 - `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
   which persists across reboots.
@@ -863,9 +844,7 @@ See:
 
 A dracut module bundles the emergency shutdown binary, its systemd service,
 and configuration files into the initramfs so the panic key sequence is
-available even during early boot. The service watches `/dev/input` with
-inotify, so keyboards plugged in after startup are monitored for the panic
-key sequence without restarting the service. See:
+available even during early boot. See:
 
 - `/usr/lib/dracut/modules.d/99emerg-shutdown/module-setup.sh`
 
@@ -1026,8 +1005,8 @@ These can be opted-in by the user:
 - `permission-hardener.service` - Applies permission hardening at boot.
   See [permission-hardener.service](https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener#permission-hardener.service).
 
-- `remount-secure.service` - Remounts filesystems with hardened mount options;
-  enabled by default at level 3. See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
+- `remount-secure.service` - Remounts filesystems with hardened options.
+  See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
 
 - `proc-hidepid.service` - Mounts `/proc` with `hidepid=2`.
   See [hidepid](https://www.kicksecure.com/wiki/Security-misc#hidepid).

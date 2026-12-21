@@ -1,30 +1,7 @@
-# Kicksecure security-misc: force nodev,nosuid,noexec on every udisks-mounted
-# filesystem -- removable media (auto-mounted by the file manager under
-# /media/<user>/... on Debian) and any user-mounted data disk.
-#
-# remount-secure noexec's the persistent tree (/home, /tmp, /run, /media, ...) at
-# boot, but a udisks mount attaches at RUNTIME, after boot, as its OWN mount with
-# udisks' chosen flags -- it does NOT inherit the noexec of the /media mount point
-# it lands on. remount-secure cannot reach a mount that does not yet exist, so these
-# are hardened here instead, AT MOUNT TIME (which also avoids a remount race). This
-# is independent of /run propagation: Debian udisks mounts under /media, not /run.
-#
-# Scope: this governs udisks-initiated mounts. A device listed in /etc/fstab that
-# udisks mounts by fstab entry uses the fstab options and bypasses this file -- such
-# entries must carry noexec in fstab themselves.
-#
-# 'defaults' is always merged into every mount. 'exec' is dropped from 'allow'
-# (it is the ONLY place udisks permits exec -- no per-filesystem allow-list
-# contains it), so a file manager cannot re-enable execution. Grammar + builtin
-# lists: the shipped /etc/udisks2/mount_options.conf.example and
-# http://storaged.org/doc/udisks2-api/latest/mount_options.html
-#
-# This filename is FIXED. udisks opens only this one path (a single
-# g_key_file_load_from_file on config_dir + "mount_options.conf"); there is no
-# ".conf.d" drop-in and no *.conf glob in any released version, so a numbered
-# name (e.g. 30_*.conf) would be dead config. The shipped example confirms:
-#   "Typically placed at /etc/udisks2/mount_options.conf"
-# -- https://sources.debian.org/src/udisks2/2.10.1-12.1/data/mount_options.conf.example/
+## Kicksecure security-misc: force nodev,nosuid,noexec on user-mounted disks.
+##
+## Note: Intentionally not using udev to configure udisks2 mount options. That
+## would make it harder for a sysadmin to adjust these settings.
 
 [defaults]
 defaults=nodev,nosuid,noexec

@@ -31,7 +31,6 @@ if [ "$1" = remove ]; then
       mkhomedir-security-misc \
       namespace-security-misc \
       pam-abort-on-locked-password-security-misc \
-      runtime-dir-noexec-security-misc \
       umask-security-misc \
       unix-faillock-security-misc \
       wheel-security-misc
