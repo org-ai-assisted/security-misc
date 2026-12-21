@@ -1496,31 +1496,25 @@ netlink_done:
     }
 
     if (input_devs_changed) {
-      size_t reseed_idx = 0;
       rebuild_pollfd_list();
       /*
        * A device can register (hotplug or rescan) while the panic combo is
-       * ALREADY held down: its key state is seeded from EVIOCGKEY at
-       * registration but it emits no later press event, so the per-press check
-       * above never runs for it and poll() would block until some unrelated
-       * event -- a held combo whose keys do not autorepeat would never fire.
-       * Check here, as startup does right after enumerate_input_devices.
+       * ALREADY held down: register_input_device_maybe seeds it from EVIOCGKEY
+       * at registration but it emits no later press event, so the per-press
+       * check above never runs for it and poll() would block until some
+       * unrelated event -- a held combo whose keys do not autorepeat would never
+       * fire. Check here, as startup does right after enumerate_input_devices.
        *
-       * First RE-SEED every live device from EVIOCGKEY, so the cross-device
-       * union panic_combo_satisfied() takes reflects a single CURRENT-state
-       * snapshot -- the condition startup enjoys when nothing has been read
-       * yet. Mid-loop a device's map can still hold a key whose release event
-       * is queued but not yet read this wakeup (at most 64 events per fd are
-       * read per iteration); ORed with a freshly seeded hotplug device that
-       * stale bit could spuriously complete the combo and power the system off
-       * though the keys were never held together. EVIOCGKEY is the kernel's
-       * authoritative current key state, so a queued-but-unread release is
-       * correctly reflected as released.
+       * Do NOT re-query the ALREADY-monitored devices to "refresh" their state:
+       * EVIOCGKEY flushes the evdev client's queued EV_KEY events (kernel
+       * __evdev_flush_queue in evdev_handle_get_val), so reseeding them would
+       * DISCARD a real combo press that is queued but not yet read this wakeup
+       * -- a missed emergency shutdown, far worse than the alternative. The
+       * just-registered device's seed is fresh (it had no queue to flush), and
+       * every existing device's bitmap is kept current by the per-event loop
+       * above: a key whose release is still queued is cleared on the next
+       * iteration, so a transient stale bit self-corrects.
        */
-      for (reseed_idx = 0; reseed_idx < event_fd_list_len; reseed_idx++) {
-        reseed_key_state(event_fd_list[reseed_idx],
-          event_key_state_list[reseed_idx]);
-      }
       check_panic_combo();
     }
   }
