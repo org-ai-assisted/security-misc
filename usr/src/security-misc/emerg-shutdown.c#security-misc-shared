@@ -1496,15 +1496,31 @@ netlink_done:
     }
 
     if (input_devs_changed) {
+      size_t reseed_idx = 0;
       rebuild_pollfd_list();
       /*
        * A device can register (hotplug or rescan) while the panic combo is
-       * ALREADY held down: its key state is seeded once from EVIOCGKEY at
-       * registration, but no EV_KEY press event follows, so the per-press check
-       * above never runs for it. Check here -- as startup does right after
-       * enumerate_input_devices -- or poll() would block until some unrelated
-       * event, and a held combo whose keys do not autorepeat would never fire.
+       * ALREADY held down: its key state is seeded from EVIOCGKEY at
+       * registration but it emits no later press event, so the per-press check
+       * above never runs for it and poll() would block until some unrelated
+       * event -- a held combo whose keys do not autorepeat would never fire.
+       * Check here, as startup does right after enumerate_input_devices.
+       *
+       * First RE-SEED every live device from EVIOCGKEY, so the cross-device
+       * union panic_combo_satisfied() takes reflects a single CURRENT-state
+       * snapshot -- the condition startup enjoys when nothing has been read
+       * yet. Mid-loop a device's map can still hold a key whose release event
+       * is queued but not yet read this wakeup (at most 64 events per fd are
+       * read per iteration); ORed with a freshly seeded hotplug device that
+       * stale bit could spuriously complete the combo and power the system off
+       * though the keys were never held together. EVIOCGKEY is the kernel's
+       * authoritative current key state, so a queued-but-unread release is
+       * correctly reflected as released.
        */
+      for (reseed_idx = 0; reseed_idx < event_fd_list_len; reseed_idx++) {
+        reseed_key_state(event_fd_list[reseed_idx],
+          event_key_state_list[reseed_idx]);
+      }
       check_panic_combo();
     }
   }
