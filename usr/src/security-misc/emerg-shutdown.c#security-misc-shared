@@ -851,8 +851,41 @@ static bool panic_combo_satisfied(void) {
   return true;
 }
 
+/*
+ * drain_pending_events() is defined below but is needed by check_panic_combo()'s
+ * kill validation; validating_combo breaks the recursion between them
+ * (check -> drain -> apply_event_batch -> check).
+ */
+static void drain_pending_events(void);
+static bool validating_combo = false;
+
 /* Checks if the panic key combo has been pressed, kills the system if so. */
 static void check_panic_combo(void) {
+  if (validating_combo) {
+    /*
+     * Re-entrant hit from the validation drain below: apply_event_batch runs
+     * this on each press it applies. The outer call does the authoritative
+     * re-check, so a nested call is a no-op -- this is what stops the
+     * check -> drain -> apply -> check recursion.
+     */
+    return;
+  }
+  if (!panic_combo_satisfied()) {
+    return;
+  }
+  /*
+   * About to power the system off -- irreversible. First drain and APPLY every
+   * event still queued on each device. A key already RELEASED whose release is
+   * still queued unread (behind the 64-event per-wakeup read cap, or arrived on
+   * an already-serviced fd) leaves a stale "pressed" bit; unioned across devices
+   * it can fake the combo and fire a false shutdown. Draining APPLIES the
+   * releases (clearing the stale bits); it does NOT use EVIOCGKEY, which would
+   * flush the client queue and could drop a genuinely queued combo press. A real
+   * simultaneous hold has no queued release, so the re-check still fires.
+   */
+  validating_combo = true;
+  drain_pending_events();
+  validating_combo = false;
   if (!panic_combo_satisfied()) {
     return;
   }
@@ -893,7 +926,7 @@ static void rebuild_pollfd_list(void) {
  * Apply one already-read batch of input events to device efl_idx's key-state
  * bitmap: a press sets the bit and runs the panic-combo check, a release clears
  * it; SYN_DROPPED resyncs from the kernel per evdev docs. Shared by the main
- * per-wakeup read path and the pre-hotplug drain so the two cannot drift.
+ * per-wakeup read path and the kill-validation drain so the two cannot drift.
  */
 static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
   size_t count) {
@@ -936,8 +969,8 @@ static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
 
 /*
  * Read and apply every queued event on each monitored device until its
- * O_NONBLOCK fd reports empty (read <= 0). Used before the post-hotplug combo
- * check to consume key-releases still queued from this wakeup -- clearing stale
+ * O_NONBLOCK fd reports empty (read <= 0). Used by check_panic_combo()'s kill
+ * validation to consume key-releases still queued this wakeup -- clearing stale
  * "pressed" bits WITHOUT EVIOCGKEY, which would flush (lose) a real combo press.
  * A device that errors mid-drain is left intact for the main loop to drop.
  */
@@ -1534,19 +1567,10 @@ netlink_done:
        * check above never runs for it and poll() would block until some
        * unrelated event -- a held combo whose keys do not autorepeat would never
        * fire. Check here, as startup does right after enumerate_input_devices.
-       *
-       * First DRAIN every already-monitored device's queued events into its
-       * bitmap. The per-press loop above reads at most 64 events per fd per
-       * wakeup and skips an fd that was not POLLIN, so a key RELEASE can still be
-       * queued-unread when we get here; left stale ("pressed") and ORed with the
-       * freshly seeded hotplug device, it could complete the combo and power the
-       * system off though the keys were never held together. Draining APPLIES
-       * those queued events (clearing the stale bit) -- unlike EVIOCGKEY, which
-       * copies the key state but then FLUSHES the client's queued EV_KEY events
-       * (kernel __evdev_flush_queue in evdev_handle_get_val) and would DISCARD a
-       * real combo press not yet read, a missed emergency shutdown.
+       * check_panic_combo() drain-validates before it powers off, so a stale
+       * "pressed" bit on an already-monitored device cannot fake the combo
+       * against the freshly seeded hotplug device.
        */
-      drain_pending_events();
       check_panic_combo();
     }
   }
