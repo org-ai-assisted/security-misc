@@ -353,7 +353,7 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc
+   local live_options intended_rest intended_option missing
 
    ## Authoritative mount check via /proc/self/mountinfo (findmnt), which is
    ## world-readable -- so a non-root '--check' (allowed; see require_root_maybe)
@@ -365,13 +365,17 @@ audit_mount_options() {
    ## under an unreadable parent they cannot distinguish an absent dir from a
    ## present mount -- which would either false-DEVIATION an absent /boot/efi or,
    ## worse, fail OPEN to N/A on a present but non-compliant mount.
-   findmnt_rc=0
-   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
-   if [ "${findmnt_rc}" != '0' ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading the mount table (findmnt rc: '${findmnt_rc}')"
-      deviation_count=$((deviation_count + 1))
-      return 0
-   fi
+   ##
+   ## findmnt's exit status is BINARY (0 = printed a match, 1 = ANY error
+   ## INCLUDING a plain no-match; findmnt(8) EXIT STATUS), so it cannot separate
+   ## "not a mount" from a read error -- the OUTPUT is the authoritative signal.
+   ## Empty output => nothing mounted here => N/A (an absent /boot/efi on a BIOS
+   ## host, an unmounted optional dir, an absent /run/user/<uid>). '|| true' stops
+   ## errexit aborting on the rc-1 no-match. No fail-open: a present but
+   ## non-compliant mount still PRINTS its (wrong) options and is audited;
+   ## /proc/self/mountinfo is world-readable and always present, so a genuine
+   ## read failure is not a realistic case to fail closed on.
+   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" | tail -n 1)" || true
    if [ -z "${live_options}" ] ; then
       "${output_command[@]}" "N/A: '${mount_folder}' is not a mount point"
       return 0
