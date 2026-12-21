@@ -4,5 +4,6 @@ Priority: 128
 Session-Type: Additional
 Session:
 	required	pam_namespace.so
+	optional	pam_exec.so seteuid /usr/libexec/security-misc/pam-remount-run-user-noexec
 	[success=1 default=ignore]	pam_succeed_if.so quiet uid ne 0
 	optional	pam_namespace.so unmnt_only

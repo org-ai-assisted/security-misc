@@ -26,8 +26,8 @@ point at security-misc (NOT dist-ai); from THIS checkout run
   tests here (namespace propagation, remount-secure --check no-write) run only on
   the bare-runner userns lane (`pytest -m userns`); the hardened container cannot
   provide unprivileged user namespaces.
-- `security-misc-tests-remount` - remount-secure option/level parsing, get/set-level,
-  --runtime-dir, drop-in function override (host-safe shell).
+- `security-misc-tests-remount` - remount-secure option/level parsing,
+  --runtime-dir-uid, drop-in function override (host-safe shell).
 - `security-misc-tests-emerg` - emerg-shutdown panic-state C unit + CBMC proofs/canaries.
 - `security-misc-tests-codeql-prep` - regression for this repo's `ci/codeql-prepare.sh`.
 - `security-misc-tests-fuzz` - Hypothesis property fuzz of fm_shim_frontend

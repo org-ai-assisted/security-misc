@@ -40,6 +40,25 @@ source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/log_run_die.sh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/strings.bsh
 
 ## Functions
+check_str_in_list() {
+  local needle_str haystack_list haystack_str
+
+  needle_str="${1:-}"
+  [ -n "${needle_str}" ] || return 1
+  shift
+
+  haystack_list=( "$@" )
+  [ "${#haystack_list[@]}" -gt 0 ] || return 1
+
+  for haystack_str in "${haystack_list[@]}"; do
+    if [ "${needle_str}" = "${haystack_str}" ]; then
+      return 0
+    fi
+  done
+
+  return 1
+}
+
 echo_wrapper_ignore() {
   if [ "${1}" = 'verbose' ]; then
     shift
@@ -279,11 +298,8 @@ check_nosuid_whitelist() {
   ## Handle whitelists, if we're supposed to
   [  "${whitelists_disable_all}" = 'true' ] && return 0
 
-  ## literal matching is intentional here
-  [[ " ${policy_disable_white_list[*]} " =~ " ${target_file} " ]] && return 0
-
-  ## literal matching is intentional here too
-  [[ " ${policy_exact_white_list[*]} " =~ " ${target_file} " ]] && return 1
+  check_str_in_list "${target_file}" "${policy_disable_white_list[@]}" && return 0
+  check_str_in_list "${target_file}" "${policy_exact_white_list[@]}" && return 1
 
   for match_white_list_entry in "${policy_match_white_list[@]}"; do
     if [[ "${target_file}" == *"${match_white_list_entry}"* ]]; then
@@ -432,13 +448,8 @@ load_state() {
 
   local config_file line field_list policy_nosuid_file_item policy_file_item
   local one_field field_count fso_name meta_list field_index hit_barrier
-
-  ## persist='persist' (apply path, 'enable' only) RECORDS newly-seen policy paths' original
-  ## modes in the existing_mode statoverride db. Any other value (read-only diagnostics:
-  ## print-policy, print-state, print-policy-applied-state, print-diagnostics) loads policy and
-  ## state into memory ONLY and must leave the db untouched -- recording a transient policy path
-  ## would make a later apply force that path to the recorded mode.
-  local persist="${1:-}"
+  local do_record_new_state="${1:-}"
+  [[ "${do_record_new_state}" =~ ^(true|false)$ ]] || return 1
 
   ## Load configuration, deferring whitelist handling until later
   for config_file in \
@@ -567,10 +578,9 @@ load_state() {
   load_state_without_policy
 
   ## Find any files in the policy that don't already have a matching file in
-  ## the state. Add those files to the state, and save them to the state file
-  ## as well.
+  ## the state. Add those files to the state.
   for policy_file_item in "${policy_file_list[@]}"; do
-    if [[ " ${state_file_list[*]} " =~ " ${policy_file_item} " ]]; then
+    if check_str_in_list "${policy_file_item}" "${state_file_list[@]}"; then
       continue
     fi
     output_stat "${policy_file_item}"
@@ -581,9 +591,8 @@ load_state() {
     state_user_owner_list+=( "${existing_owner}" )
     state_group_owner_list+=( "${existing_group}" )
     state_mode_list+=( "${existing_mode}" )
-    ## In-memory state above is always needed (apply_policy / print_state rely on it); the
-    ## persistent db write below happens only on the apply path, never for read-only diagnostics.
-    if [ "${persist}" = 'persist' ]; then
+    if [ "${do_record_new_state}" = 'true' ]; then
+      ## Also record the new files in the on-disk state.
       # shellcheck disable=SC2086
       echo_wrapper_audit silent dpkg-statoverride \
         ${dpkg_admindir_parameter_existing_mode} \
@@ -1018,7 +1027,7 @@ echo_wrapper_audit silent which capsh getcap setcap stat find \
 case "${1:-}" in
   enable)
     shift
-    load_state persist
+    load_state true
     apply_policy
     commit_policy
     ;;
@@ -1036,15 +1045,15 @@ case "${1:-}" in
     esac
     ;;
   print-policy)
-    load_state
+    load_state false
     print_policy
     ;;
   print-state)
-    load_state
+    load_state false
     print_state
     ;;
   print-policy-applied-state)
-    load_state
+    load_state false
     apply_policy
     print_state
     ;;
@@ -1059,14 +1068,14 @@ case "${1:-}" in
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Policy without state ---'
-    load_state
+    load_state false
     print_policy
     printf '%s\n' '---   END Policy without state ---'
 
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Policy-applied-state ---'
-    load_state
+    load_state false
     apply_policy
     print_state
     printf '%s\n' '---   END Policy-applied state ---'
@@ -1086,7 +1095,7 @@ case "${1:-}" in
     printf '%s\n' '---   END Raw state data ---'
 
     printf '%s\n' '--- BEGIN Filesystem state audit ---'
-    load_state
+    load_state false
     apply_policy
     print_fs_audit
     printf '%s\n' '---   END Filesystem state audit ---'

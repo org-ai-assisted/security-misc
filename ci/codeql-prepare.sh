@@ -20,11 +20,10 @@
 ##     receive their .c source by path argument, so a clean
 ##     '.c'-extension symlink is required here too.
 ##
-## Walk the tracked file list and create same-directory symlinks
-## without the '#tag' suffix so both extractors and gcc see the
-## source under its conventional name. Symlinks point at the
-## original tagged file via basename so the link resolves regardless
-## of how the tree is later moved.
+## Walk the tracked file list and create same-directory symlinks and copies
+## without the '#tag' suffix so both extractors and gcc see the source under
+## its conventional name. Symlinks point at the original tagged file via
+## basename so the link resolves regardless of how the tree is later moved.
 
 set -o errexit
 set -o nounset
@@ -68,8 +67,13 @@ make_clean() {
       ## a device node. A tracked '.h#tag' symlink is pathological;
       ## degrade it to a symlink (--remove-destination clears a stale
       ## artifact so cp writes a file, not through a link).
+      ##
+      ## FIXME: How does this prevent exfiltation? The clean symlink now points
+      ## to a symlink which points to a potentially sensitive file which will
+      ## now be read by CodeQL, so this doesn't seem to fix much of anything.
+      ## Better to just outright fail here?
       if [ -L "${tagged}" ]; then
-        ln -snf -- "${target}" "${clean}"
+        ln --symbolic --no-dereference --force -- "${target}" "${clean}"
         linked=$((linked + 1))
       else
         cp --remove-destination -- "${tagged}" "${clean}"
@@ -77,7 +81,7 @@ make_clean() {
       fi
       ;;
     *)
-      ln -snf -- "${target}" "${clean}"
+      ln --symbolic --no-dereference --force -- "${target}" "${clean}"
       linked=$((linked + 1))
       ;;
   esac

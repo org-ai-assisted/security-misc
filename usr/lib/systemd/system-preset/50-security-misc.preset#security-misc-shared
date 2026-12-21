@@ -7,10 +7,6 @@ disable hide-hardware-info.service
 ## Disable for now until development finished / tested.
 disable permission-hardener.service
 
-## Level 3 (noexec including /home) is the default; override via remountsecure=0..2
-## on the kernel cmdline or `remount-secure --set-level N`.
-enable remount-secure.service
-
 ## Disable due to pkexec issues.
 disable proc-hidepid.service
 
