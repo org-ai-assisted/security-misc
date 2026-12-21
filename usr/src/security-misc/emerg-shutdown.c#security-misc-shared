@@ -143,9 +143,18 @@ static bool debug_mode = false;
  * Can't use variables for this efficiently as globals can't refer to other
  * globals during initialization.
  */
-#define KEY_FLAGS_LEN (KEY_MAX / (sizeof(uint64_t) * CHAR_BIT)) + 1
-#define KEY_FLAGS_BYTE_LEN KEY_FLAGS_LEN * sizeof(uint64_t)
-#define KEY_FLAGS_BIT_LEN KEY_FLAGS_BYTE_LEN * CHAR_BIT
+/*
+ * Fully parenthesized: without the outer parens, KEY_FLAGS_LEN's trailing '+ 1'
+ * binds AFTER a later '*' (C precedence), so KEY_FLAGS_BYTE_LEN evaluated to
+ * KEY_MAX/64 + 1*8 = 19 (not 12*8 = 96) and KEY_FLAGS_BIT_LEN to 75 (not 768).
+ * EVIOCGKEY/memset then touched 19 of the 96 bitmap bytes and the live-event
+ * bound (code < KEY_FLAGS_BIT_LEN) dropped every key code >= 75 -- a panic combo
+ * using a higher key code would go undetected. Array dims use KEY_FLAGS_LEN
+ * alone (= 12), which was already correct; only the multiplied forms were wrong.
+ */
+#define KEY_FLAGS_LEN ((KEY_MAX / (sizeof(uint64_t) * CHAR_BIT)) + 1)
+#define KEY_FLAGS_BYTE_LEN (KEY_FLAGS_LEN * sizeof(uint64_t))
+#define KEY_FLAGS_BIT_LEN (KEY_FLAGS_BYTE_LEN * CHAR_BIT)
 
 /* Adapted from kloak/src/keycodes.c */
 struct name_value {
