@@ -49,6 +49,19 @@ make_clean() {
   local clean="$2"
   local target
 
+  ## A tracked source that is ITSELF a symlink is pathological: no security-misc
+  ## source is a symlink, and either artifact kind would just follow it OUT of the
+  ## repo -- CodeQL dereferences the clean symlink, and cp of a symlinked source
+  ## could hang on a device node. Fail closed rather than silently scan a file
+  ## outside the tree (bogus results). This is not an exfiltration control: a
+  ## trusted committer already holds any secret, and a fork-PR CI run has none and
+  ## sees only repo content the committer controls -- so following a symlink gains
+  ## no capability. Refusing it keeps the scan honest and the handling uniform.
+  if [ -L "${tagged}" ]; then
+    printf '%s\n' "${0##*/}: ERROR: tracked source is a symlink, refusing: '${tagged}'" >&2
+    exit 1
+  fi
+
   ## Symlink target is relative to the link's directory.
   target="$(basename -- "${tagged}")"
 
@@ -58,27 +71,12 @@ make_clean() {
   ## cpp/include-non-header flags every repo-local header include. A
   ## real '.h' copy has a genuine header extension. '.c'/'.py' are
   ## compiled/extracted by path (never an #include target), so a symlink
-  ## is enough. Decide by the CLEAN name's real extension - a '.h#' can
-  ## appear mid-path, so match the suffix, not a substring.
+  ## to the real tagged file is enough. Decide by the CLEAN name's real
+  ## extension - a '.h#' can appear mid-path, so match the suffix, not a substring.
   case "${clean}" in
     *.h)
-      ## Never dereference a symlinked SOURCE: cp would copy the
-      ## referent's bytes into the tree (secret exfiltration) or hang on
-      ## a device node. A tracked '.h#tag' symlink is pathological;
-      ## degrade it to a symlink (--remove-destination clears a stale
-      ## artifact so cp writes a file, not through a link).
-      ##
-      ## FIXME: How does this prevent exfiltation? The clean symlink now points
-      ## to a symlink which points to a potentially sensitive file which will
-      ## now be read by CodeQL, so this doesn't seem to fix much of anything.
-      ## Better to just outright fail here?
-      if [ -L "${tagged}" ]; then
-        ln --symbolic --no-dereference --force -- "${target}" "${clean}"
-        linked=$((linked + 1))
-      else
-        cp --remove-destination -- "${tagged}" "${clean}"
-        copied=$((copied + 1))
-      fi
+      cp --remove-destination -- "${tagged}" "${clean}"
+      copied=$((copied + 1))
       ;;
     *)
       ln --symbolic --no-dereference --force -- "${target}" "${clean}"
