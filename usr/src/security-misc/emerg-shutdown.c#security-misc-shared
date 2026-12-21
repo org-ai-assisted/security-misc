@@ -889,6 +889,75 @@ static void rebuild_pollfd_list(void) {
 }
 
 /* Monitors for device removal and emergency shutdown key combos. */
+/*
+ * Apply one already-read batch of input events to device efl_idx's key-state
+ * bitmap: a press sets the bit and runs the panic-combo check, a release clears
+ * it; SYN_DROPPED resyncs from the kernel per evdev docs. Shared by the main
+ * per-wakeup read path and the pre-hotplug drain so the two cannot drift.
+ */
+static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
+  size_t count) {
+  size_t idx = 0;
+  for (idx = 0; idx < count; idx++) {
+    if (buf[idx].type == EV_SYN) {
+      if (buf[idx].code == SYN_DROPPED) {
+        /*
+         * We cannot simply sync the keyboard state and ignore the remaining
+         * events we've read. The SYN_REPORT marking the end of the damaged
+         * event segment might not have been read yet. It's reasonably safe to
+         * apply older events to a newer keyboard state so long as those older
+         * events are after the terminating SYN_REPORT, this is what the kernel
+         * documents we should do.
+         */
+        reseed_key_state(event_fd_list[efl_idx],
+          event_key_state_list[efl_idx]);
+        event_ignoring_dropped_list[efl_idx] = true;
+      } else if (buf[idx].code == SYN_REPORT) {
+        event_ignoring_dropped_list[efl_idx] = false;
+      }
+      continue;
+    }
+    if (event_ignoring_dropped_list[efl_idx]) {
+      continue;
+    }
+    if (buf[idx].type != EV_KEY) {
+      continue;
+    }
+    if (buf[idx].code < KEY_FLAGS_BIT_LEN) {
+      if (buf[idx].value != 0) {
+        bitset_set(event_key_state_list[efl_idx], buf[idx].code, true);
+        check_panic_combo();
+      } else {
+        bitset_set(event_key_state_list[efl_idx], buf[idx].code, false);
+      }
+    }
+  }
+}
+
+/*
+ * Read and apply every queued event on each monitored device until its
+ * O_NONBLOCK fd reports empty (read <= 0). Used before the post-hotplug combo
+ * check to consume key-releases still queued from this wakeup -- clearing stale
+ * "pressed" bits WITHOUT EVIOCGKEY, which would flush (lose) a real combo press.
+ * A device that errors mid-drain is left intact for the main loop to drop.
+ */
+static void drain_pending_events(void) {
+  size_t drain_idx = 0;
+  struct input_event drain_buf[64];
+  for (drain_idx = 0; drain_idx < event_fd_list_len; drain_idx++) {
+    ssize_t drain_bytes = 0;
+    if (event_fd_list[drain_idx] < 0) {
+      continue;
+    }
+    while ((drain_bytes = read(event_fd_list[drain_idx], drain_buf,
+      sizeof(struct input_event) * 64)) > 0
+      && ((size_t)drain_bytes % sizeof(struct input_event)) == 0) {
+      apply_event_batch(drain_idx, drain_buf,
+        (size_t)drain_bytes / sizeof(struct input_event));
+    }
+  }
+}
+
 static void hw_monitor(int argc, char **argv) {
   /* Working variables */
   size_t target_dev_list_len = 0;
@@ -905,7 +974,6 @@ static void hw_monitor(int argc, char **argv) {
   size_t tdp_char_idx = 0;
   size_t pkl_idx = 0;
   size_t efl_idx = 0;
-  int ie_idx = 0;
   size_t kg_idx = 0;
 
   for (arg_idx = 1; arg_idx < argc; arg_idx++) {
@@ -1161,7 +1229,6 @@ static void hw_monitor(int argc, char **argv) {
   while (poll(pollfd_list, pollfd_list_len, -1) != -1) {
     bool input_dev_dropped = false;
     bool input_devs_changed = false;
-    size_t ie_max_idx = 0;
 
     /*
      * Debugging output for every event loop iteration and every keypress
@@ -1201,45 +1268,8 @@ static void hw_monitor(int argc, char **argv) {
         continue;
       }
 
-      ie_max_idx = (size_t)ieread_bytes / sizeof(struct input_event);
-      assert(ie_max_idx < INT_MAX);
-      for (ie_idx = 0; ie_idx < (int)(ie_max_idx); ie_idx++) {
-        if (ie_buf[ie_idx].type == EV_SYN) {
-          if (ie_buf[ie_idx].code == SYN_DROPPED) {
-            /*
-             * We cannot simply sync the keyboard state and ignore the
-             * remaining events we've read. The SYN_REPORT marking the end of
-             * the damaged event segment might not have been read yet. It's
-             * reasonably safe to apply older events to a newer keyboard state
-             * so long as those older events are after the terminating
-             * SYN_REPORT, this is what the kernel documents we should do.
-             */
-            reseed_key_state(event_fd_list[efl_idx],
-              event_key_state_list[efl_idx]);
-            event_ignoring_dropped_list[efl_idx] = true;
-          } else if (ie_buf[ie_idx].code == SYN_REPORT) {
-            event_ignoring_dropped_list[efl_idx] = false;
-          }
-          continue;
-        }
-        if (event_ignoring_dropped_list[efl_idx]) {
-          continue;
-        }
-        if (ie_buf[ie_idx].type != EV_KEY) {
-          continue;
-        }
-
-        if (ie_buf[ie_idx].code < KEY_FLAGS_BIT_LEN) {
-          if (ie_buf[ie_idx].value != 0) {
-            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
-              true);
-            check_panic_combo();
-          } else {
-            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
-              false);
-          }
-        }
-      }
+      apply_event_batch(efl_idx, ie_buf,
+        (size_t)ieread_bytes / sizeof(struct input_event));
     }
 
     /* Netlink socket handler */
@@ -1505,16 +1535,18 @@ netlink_done:
        * unrelated event -- a held combo whose keys do not autorepeat would never
        * fire. Check here, as startup does right after enumerate_input_devices.
        *
-       * Do NOT re-query the ALREADY-monitored devices to "refresh" their state:
-       * EVIOCGKEY flushes the evdev client's queued EV_KEY events (kernel
-       * __evdev_flush_queue in evdev_handle_get_val), so reseeding them would
-       * DISCARD a real combo press that is queued but not yet read this wakeup
-       * -- a missed emergency shutdown, far worse than the alternative. The
-       * just-registered device's seed is fresh (it had no queue to flush), and
-       * every existing device's bitmap is kept current by the per-event loop
-       * above: a key whose release is still queued is cleared on the next
-       * iteration, so a transient stale bit self-corrects.
+       * First DRAIN every already-monitored device's queued events into its
+       * bitmap. The per-press loop above reads at most 64 events per fd per
+       * wakeup and skips an fd that was not POLLIN, so a key RELEASE can still be
+       * queued-unread when we get here; left stale ("pressed") and ORed with the
+       * freshly seeded hotplug device, it could complete the combo and power the
+       * system off though the keys were never held together. Draining APPLIES
+       * those queued events (clearing the stale bit) -- unlike EVIOCGKEY, which
+       * copies the key state but then FLUSHES the client's queued EV_KEY events
+       * (kernel __evdev_flush_queue in evdev_handle_get_val) and would DISCARD a
+       * real combo press not yet read, a missed emergency shutdown.
        */
+      drain_pending_events();
       check_panic_combo();
     }
   }
