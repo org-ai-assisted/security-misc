@@ -14,8 +14,8 @@
 ##   /usr/local/etc/remount-secure.d/*.conf (local admin, highest precedence)
 ## containing, for example:
 ##   remount_secure_level=2
-## or use the helper:
-##   sudo remount-secure --set-level 2
+## Read the current level with 'remount-secure --print-config-level' (configured)
+## or 'remount-secure --print-effective-level' (after the 'noremountsecure' off-switch).
 ## Levels: 0 = off; 1 = nosuid,nodev; 2 = + noexec except /home;
 ##         3 = + noexec including /home.
 

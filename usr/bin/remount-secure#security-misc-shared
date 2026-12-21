@@ -41,6 +41,15 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
+## Write a message to stderr. Used for init's pre-command diagnostics (START,
+## dracut detection) so a query's stdout carries ONLY its result -- the bare level
+## from --print-config-level / --print-effective-level, which machine consumers
+## (systemcheck, the sysmaint-panel GUI) capture. The --check audit report and
+## boot progress stay on stdout via output_command.
+remount_secure_msg() {
+   printf '%s\n' "$@" >&2
+}
+
 init() {
    running_as_root='false'
    most_noexec_maybe=''
@@ -56,17 +65,17 @@ init() {
       output_command=( printf '%s\n' )
    fi
 
-   "${output_command[@]}" "$0: INFO: START"
+   remount_secure_msg "$0: INFO: START"
 
    ## dracut sets NEWROOT=/sysroot
    [[ -v NEWROOT ]] || NEWROOT=""
    if [ "${NEWROOT}" = "" ]; then
-      "${output_command[@]}" "INFO: dracut detected: no"
+      remount_secure_msg "INFO: dracut detected: no"
       if [ "$(id -u)" = "0" ]; then
          running_as_root='true'
       fi
    else
-      "${output_command[@]}" "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
+      remount_secure_msg "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
       ## dracut does not have id. Saving space in initial ramdisk.
       running_as_root='true'
    fi
@@ -145,11 +154,11 @@ parse_options() {
             ;;
          --runtime-dir-uid)
             if [ -n "${target_runtime_dir_uid}" ]; then
-               "${output_command[@]}" "ERROR: --runtime-dir was specified more than once!" >&2
+               "${output_command[@]}" "ERROR: --runtime-dir-uid was specified more than once!" >&2
                exit 1
             fi
             if [ "$#" -lt '2' ]; then
-               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir!" >&2
+               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir-uid!" >&2
                exit 1
             fi
             if [ "${2:-}" = '' ] || [[ "${2:-}" == *[!0-9]* ]]; then
@@ -161,9 +170,19 @@ parse_options() {
             ;;
          --print-config-level)
             print_config_level='true'
+            shift
             ;;
          --print-effective-level)
             print_effective_level='true'
+            shift
+            ;;
+         --set-level)
+            if [ "$#" -lt '2' ]; then
+               "${output_command[@]}" "ERROR: No level passed to --set-level!" >&2
+               exit 1
+            fi
+            set_level "${2:-}"
+            exit 0
             ;;
          --)
             shift
@@ -308,6 +327,15 @@ remount_secure() {
 audit_mount_options() {
    local live_options intended_rest intended_option missing findmnt_rc mountpoint_rc mountpoint_output
 
+   ## An optional policy dir may be absent (e.g. /boot/efi on a non-EFI system) or
+   ## unreadable to a non-root --check. mountpoint(1) returns 1 -- NOT 32 -- for a
+   ## nonexistent path, so without this guard an absent /boot/efi is a false
+   ## DEVIATION. Nothing to audit -> N/A, mirroring the remount path's test -d guard.
+   if ! test -d "${mount_folder}" ; then
+      "${output_command[@]}" "N/A: '${mount_folder}' folder does not exist"
+      return 0
+   fi
+
    mountpoint_rc=0
    mountpoint_output="$(mountpoint -- "${mount_folder}" 2>&1)" || mountpoint_rc="$?"
    if [ "${mountpoint_rc}" = '32' ]; then
@@ -361,10 +389,6 @@ audit_mount_options() {
       deviation_count=$((deviation_count + 1))
    else
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
-   fi
-
-   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
-      exit_code=1
    fi
 }
 
@@ -664,7 +688,7 @@ _etc() {
 }
 
 handle_runtime_dir_uid() {
-   mount_folder="/run/user/${target_runtime_dir_uid}"
+   mount_folder="${remount_secure_user_runtime_dir_base}/${target_runtime_dir_uid}"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
@@ -674,16 +698,32 @@ end() {
    #"${output_command[@]}" "INFO: 'findmnt --list' output at the END."
    #"${output_command[@]}" "$(findmnt --list)"
 
+   ## Any audit deviation (--check) fails closed, centralized here so EVERY
+   ## deviation path counts -- option mismatch, mountpoint/findmnt read error, and
+   ## the /run/initramfs and /run/qubes-rpc exec carve-outs. A per-branch exit_code
+   ## set is easy to forget on an early return (and was: the read-error branch
+   ## returned before it). The '${exit_code}' = 0 guard preserves a non-check mount
+   ## failure's own code (deviation_count stays 0 outside --check).
+   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
+      exit_code=1
+   fi
+
    "${output_command[@]}" ""
    "${output_command[@]}" "INFO: exit_code: ${exit_code}"
    "${output_command[@]}" "$0: INFO: END"
    exit "${exit_code}"
 }
 
-remount_secure_config_list_str="${remount_secure_config_list_str:-'/etc/remount-secure.d;/usr/local/etc/remount-secure.d'}"
+remount_secure_config_list_str="${remount_secure_config_list_str:-/etc/remount-secure.d;/usr/local/etc/remount-secure.d}"
 remount_secure_default_level="${remount_secure_default_level:-3}"
 remount_secure_cmdline_file="${remount_secure_cmdline_file:-/proc/cmdline}"
 remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
+## '--set-level' COPIES the matching per-level template drop-in from this dir into
+## the managed drop-in below -- it never generates config, so the on-disk file is
+## byte-identical to a shipped, reviewed template and a future level can carry more
+## than the level number without changing set_level. Both overridable for testing.
+remount_secure_level_template_dir="${remount_secure_level_template_dir:-/usr/share/security-misc/remount-secure-levels}"
+remount_secure_managed_conf="${remount_secure_managed_conf:-/etc/remount-secure.d/40_managed.conf}"
 ## Shutdown-pivot (exitrd) staging dir, overridable for testing. Carved as its own exec
 ## tmpfs when /run is noexec so systemd can exec /run/initramfs/shutdown and the dracut
 ## shutdown hooks (incl. ram-wipe) actually run. See _run_initramfs.
@@ -693,11 +733,50 @@ remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
 ## a noexec /run so the shim can exec and notify. See _run_qubes_rpc.
 remount_secure_qubes_rpc_dir="${remount_secure_qubes_rpc_dir:-/run/qubes-rpc}"
 remount_secure_qubes_marker="${remount_secure_qubes_marker:-/usr/share/qubes/marker-vm}"
+## Per-login runtime dir base (/run/user/<uid>), overridable for testing. logind
+## mounts that tmpfs nosuid,nodev but never noexec, so --runtime-dir-uid adds noexec
+## at effective level >= 2. See handle_runtime_dir_uid.
+remount_secure_user_runtime_dir_base="${remount_secure_user_runtime_dir_base:-/run/user}"
 ## Internal: the level actually enforced this run. Set by resolve_effective_level
 ## (both the 'noremountsecure' cmdline off-switch and the drop-in path), so the
 ## real-run path can read it WITHOUT a '$()' subshell and thereby keep any
 ## function/variable overrides a drop-in made while it was sourced.
 remount_secure_effective_level=''
+
+set_level() {
+   ## Record the chosen level by COPYING the matching shipped template drop-in into
+   ## the managed drop-in -- not by generating it -- so the on-disk config is
+   ## byte-identical to a reviewed template. Applied on the next boot (or
+   ## immediately via 'remount-secure --force <level>'). Level 0 disables
+   ## remount-secure (it then no-ops at boot). Consumed by the sysmaint-panel GUI.
+   local level template dir
+   level="${1:-}"
+   case "${level}" in
+      0|1|2|3)
+         ;;
+      *)
+         "${output_command[@]}" "ERROR: invalid level '${level}', expected 0, 1, 2, or 3." >&2
+         exit 1
+         ;;
+   esac
+   if [ "${running_as_root}" != 'true' ]; then
+      "${output_command[@]}" "ERROR: --set-level must be run as root! sudo $0 --set-level ${level}" >&2
+      exit 1
+   fi
+   template="${remount_secure_level_template_dir}/level-${level}.conf"
+   if [ ! -f "${template}" ]; then
+      "${output_command[@]}" "ERROR: level template '${template}' is missing!" >&2
+      exit 1
+   fi
+   dir="$(dirname -- "${remount_secure_managed_conf}")"
+   mkdir --parents -- "${dir}"
+   ## install(1): copy the template with an explicit world-readable 0644 mode.
+   ## '--set-level' runs as root but '--print-config-level' reads it unprivileged
+   ## (e.g. the GUI); the level is not secret.
+   install --mode=0644 -- "${template}" "${remount_secure_managed_conf}"
+   "${output_command[@]}" "INFO: remount-secure level set to '${level}' in '${remount_secure_managed_conf}' (copied from '${template}')."
+   "${output_command[@]}" "INFO: A reboot is required for the change to take effect (or run 'remount-secure --force ${level}')."
+}
 
 read_config() {
    local source_folder_helper level config_list
