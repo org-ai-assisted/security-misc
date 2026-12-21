@@ -422,11 +422,17 @@ _run_initramfs() {
    ## "it will switch root to /run/initramfs/ and execute /shutdown. This program runs from the tmpfs mounted on /run/"
    ## bootup(7), systemd 257. A noexec /run historically broke this (dracut 042: Mageia bug
    ## 22516, archived https://web.archive.org/web/20240718160026/https://bugs.mageia.org/show_bug.cgi?id=22516).
-   ## Fix: give /run/initramfs its OWN exec tmpfs. noexec is a per-mount flag, so a separate
-   ## mount here stays executable regardless of /run's noexec; dracut unpacks into it and
-   ## systemd execs the pivot from it. nosuid,nodev kept; noexec deliberately omitted. Only
-   ## needed once /run is noexec (level >= 2), and only in the real root (not the dracut
-   ## initramfs phase, where the real root's shutdown is not yet this /run).
+   ## Fix: bind /run/initramfs onto itself and remount it exec (noexec is a per-mount flag,
+   ## so the bind is executable regardless of /run's noexec). A bind -- NOT a fresh tmpfs --
+   ## because the dracut initramfs places a '.need_shutdown' marker in /run/initramfs at boot,
+   ## and dracut-shutdown.service's dracut-initramfs-restore early-exits ("[ -e
+   ## /run/initramfs/.need_shutdown ] || exit 0") when that marker is absent. A fresh tmpfs
+   ## would HIDE the marker, the exitrd restore would be skipped, and ram-wipe would never run
+   ## -- the very failure this is meant to fix. The bind preserves the marker while clearing
+   ## noexec; dracut then unpacks the exitrd into the exec mount at shutdown and systemd execs
+   ## the pivot from it. nosuid,nodev kept; noexec deliberately omitted. Only needed once /run
+   ## is noexec (level >= 2), and only in the real root (not the dracut initramfs phase, where
+   ## the real root's shutdown is not yet this /run).
    local mount_folder status_file_full_path live_options
 
    if [ "${most_noexec_maybe}" = "" ]; then
@@ -469,7 +475,7 @@ _run_initramfs() {
       live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
       case ",${live_options}," in
          *",noexec,"*)
-            : ## shows /run's noexec (not its own exec mount) -> mount our exec tmpfs over it.
+            : ## shows /run's noexec (not its own exec mount) -> clear it via the remount below.
             ;;
          *)
             "${output_command[@]}" "INFO: '${mount_folder}' already an executable mount."
@@ -480,8 +486,10 @@ _run_initramfs() {
    fi
 
    mkdir --parents -- "${mount_folder}"
-   "${output_command[@]}" "INFO: Executing: mount --types tmpfs --options nosuid,nodev,mode=0755 tmpfs ${mount_folder}"
-   mount --types tmpfs --options nosuid,nodev,mode=0755 tmpfs "${mount_folder}" || exit_code=103
+   "${output_command[@]}" "INFO: Executing: mount --bind ${mount_folder} ${mount_folder}"
+   mount --bind "${mount_folder}" "${mount_folder}" || exit_code=103
+   "${output_command[@]}" "INFO: Executing: mount --options remount,bind,exec,nosuid,nodev ${mount_folder}"
+   mount --options "remount,bind,exec,nosuid,nodev" "${mount_folder}" || exit_code=106
 
    touch "${status_file_full_path}"
 }
@@ -493,12 +501,12 @@ _run_qubes_rpc() {
    ## the shim cannot exec: qrexec still DENIES the RPC (fail-closed -- it does not fall
    ## through to the real /etc/qubes-rpc handler), but the shim's user-facing "blocked in
    ## sysmaint mode" notification and audit log are lost. Carve /run/qubes-rpc executable
-   ## so the shim runs and notifies. Unlike /run/initramfs (empty until the shutdown pivot,
-   ## so a fresh tmpfs is fine), /run/qubes-rpc is a LIVE qrexec runtime directory (qrexec
+   ## so the shim runs and notifies. /run/qubes-rpc is a LIVE qrexec runtime directory (qrexec
    ## drops service sockets there), so a fresh tmpfs would HIDE that content -- bind the
-   ## directory onto itself and remount it exec instead, preserving the live contents while
-   ## clearing noexec (a per-mount flag, so the bind is executable regardless of /run's
-   ## noexec). Qubes-only; only when /run is noexec (level >= 2), in the real root.
+   ## directory onto itself and remount it exec instead (same approach as _run_initramfs),
+   ## preserving the live contents while clearing noexec (a per-mount flag, so the bind is
+   ## executable regardless of /run's noexec). Qubes-only; only when /run is noexec (level >= 2),
+   ## in the real root.
    ## NOTE: boot-test on real Qubes still pending.
    local mount_folder live_options status_file_full_path
 
