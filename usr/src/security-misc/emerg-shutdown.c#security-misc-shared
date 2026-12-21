@@ -889,113 +889,12 @@ static void rebuild_pollfd_list(void) {
 }
 
 /* Monitors for device removal and emergency shutdown key combos. */
-/*
- * Apply one already-read batch of input events to device efl_idx's key-state
- * bitmap: a press sets the bit and runs the panic-combo check, a release clears
- * it; SYN_DROPPED resyncs from the kernel per evdev docs. Called from the main
- * per-wakeup full-drain read path (service_input_fd).
- */
-static void apply_event_batch(size_t efl_idx, const struct input_event *buf,
-  size_t count) {
-  size_t idx = 0;
-  for (idx = 0; idx < count; idx++) {
-    if (buf[idx].type == EV_SYN) {
-      if (buf[idx].code == SYN_DROPPED) {
-        /*
-         * We cannot simply sync the keyboard state and ignore the remaining
-         * events we've read. The SYN_REPORT marking the end of the damaged
-         * event segment might not have been read yet. It's reasonably safe to
-         * apply older events to a newer keyboard state so long as those older
-         * events are after the terminating SYN_REPORT, this is what the kernel
-         * documents we should do.
-         */
-        reseed_key_state(event_fd_list[efl_idx],
-          event_key_state_list[efl_idx]);
-        event_ignoring_dropped_list[efl_idx] = true;
-      } else if (buf[idx].code == SYN_REPORT) {
-        event_ignoring_dropped_list[efl_idx] = false;
-      }
-      continue;
-    }
-    if (event_ignoring_dropped_list[efl_idx]) {
-      continue;
-    }
-    if (buf[idx].type != EV_KEY) {
-      continue;
-    }
-    if (buf[idx].code < KEY_FLAGS_BIT_LEN) {
-      if (buf[idx].value != 0) {
-        bitset_set(event_key_state_list[efl_idx], buf[idx].code, true);
-        check_panic_combo();
-      } else {
-        bitset_set(event_key_state_list[efl_idx], buf[idx].code, false);
-      }
-    }
-  }
-}
-
-/*
- * Service one monitored device for this poll() wakeup: FULLY drain its
- * O_NONBLOCK fd (read until EAGAIN) and apply every queued event in order. A
- * single capped read would leave a key-release queued unread past the cap, so
- * the key's bit would stay stale "pressed" and could union across devices into
- * a false panic combo; full draining keeps the device's key-state current at
- * each per-press check. Returns true and DROPS the device (close + clear its
- * slot) on EOF or a real read error (not EAGAIN/EINTR), or on a
- * POLLERR/POLLHUP/POLLNVAL with no data -- the caller then compacts the dropped
- * slots and rebuilds pollfd_list.
- */
-static bool service_input_fd(size_t efl_idx, short revents) {
-  struct input_event svc_buf[64];
-  bool drop_dev = false;
-  if (revents & POLLIN) {
-    for (;;) {
-      ssize_t svc_bytes = read(event_fd_list[efl_idx], svc_buf,
-        sizeof(struct input_event) * 64);
-      if (svc_bytes > 0) {
-        if (((size_t)svc_bytes % sizeof(struct input_event)) != 0) {
-          drop_dev = true;
-          break;
-        }
-        apply_event_batch(efl_idx, svc_buf,
-          (size_t)svc_bytes / sizeof(struct input_event));
-        continue;
-      }
-      if (svc_bytes < 0 && errno == EINTR) {
-        continue;  /* interrupted by a swallowed signal -- retry the read */
-      }
-      if (svc_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        break;  /* fully drained -- device healthy */
-      }
-      drop_dev = true;  /* 0 (removed) or a real read error */
-      break;
-    }
-  } else {
-    drop_dev = true;  /* POLLERR/POLLHUP/POLLNVAL with no data: errored/removed */
-  }
-  if (!drop_dev) {
-    return false;
-  }
-  if (debug_mode) {
-    print(fd_stderr, "DEBUG: Input device '");
-    print(fd_stderr, event_path_list[efl_idx]);
-    print(fd_stderr, "' errored or was removed, dropping it\n");
-  }
-  close(event_fd_list[efl_idx]);
-  free(event_path_list[efl_idx]);
-  free(event_key_state_list[efl_idx]);
-  event_fd_list[efl_idx] = -1;
-  event_path_list[efl_idx] = NULL;
-  event_key_state_list[efl_idx] = NULL;
-  event_ignoring_dropped_list[efl_idx] = false;
-  return true;
-}
-
 static void hw_monitor(int argc, char **argv) {
   /* Working variables */
   size_t target_dev_list_len = 0;
   char **target_dev_name_raw_list = NULL;
   char **target_dev_list = NULL;
+  struct input_event ie_buf[64];
   int ret = 0;
   bool paranoid_mode = false;
   struct sockaddr_nl netlink_sockaddr = { 0 };
@@ -1006,6 +905,7 @@ static void hw_monitor(int argc, char **argv) {
   size_t tdp_char_idx = 0;
   size_t pkl_idx = 0;
   size_t efl_idx = 0;
+  int ie_idx = 0;
   size_t kg_idx = 0;
 
   for (arg_idx = 1; arg_idx < argc; arg_idx++) {
@@ -1261,6 +1161,7 @@ static void hw_monitor(int argc, char **argv) {
   while (poll(pollfd_list, pollfd_list_len, -1) != -1) {
     bool input_dev_dropped = false;
     bool input_devs_changed = false;
+    size_t ie_max_idx = 0;
 
     /*
      * Debugging output for every event loop iteration and every keypress
@@ -1271,12 +1172,73 @@ static void hw_monitor(int argc, char **argv) {
     /* Panic key handler */
     for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
       short revents = pollfd_list[efl_idx].revents;
+      ssize_t ieread_bytes = 0;
+
       if (!(revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
         continue;
       }
-      if (service_input_fd(efl_idx, revents)) {
+      if (revents & POLLIN) {
+        ieread_bytes = read(event_fd_list[efl_idx], ie_buf,
+          sizeof(struct input_event) * 64);
+      }
+
+      if (!(revents & POLLIN) || ieread_bytes <= 0
+        || ((size_t)ieread_bytes % sizeof(struct input_event)) != 0) {
+        if (debug_mode) {
+          print(fd_stderr, "DEBUG: Input device '");
+          print(fd_stderr, event_path_list[efl_idx]);
+          print(fd_stderr, "' errored or was removed, dropping it\n");
+        }
+        close(event_fd_list[efl_idx]);
+        free(event_path_list[efl_idx]);
+        free(event_key_state_list[efl_idx]);
+        event_fd_list[efl_idx] = -1;
+        event_path_list[efl_idx] = NULL;
+        event_key_state_list[efl_idx] = NULL;
+        event_ignoring_dropped_list[efl_idx] = false;
         input_dev_dropped = true;
         input_devs_changed = true;
+        continue;
+      }
+
+      ie_max_idx = (size_t)ieread_bytes / sizeof(struct input_event);
+      assert(ie_max_idx < INT_MAX);
+      for (ie_idx = 0; ie_idx < (int)(ie_max_idx); ie_idx++) {
+        if (ie_buf[ie_idx].type == EV_SYN) {
+          if (ie_buf[ie_idx].code == SYN_DROPPED) {
+            /*
+             * We cannot simply sync the keyboard state and ignore the
+             * remaining events we've read. The SYN_REPORT marking the end of
+             * the damaged event segment might not have been read yet. It's
+             * reasonably safe to apply older events to a newer keyboard state
+             * so long as those older events are after the terminating
+             * SYN_REPORT, this is what the kernel documents we should do.
+             */
+            reseed_key_state(event_fd_list[efl_idx],
+              event_key_state_list[efl_idx]);
+            event_ignoring_dropped_list[efl_idx] = true;
+          } else if (ie_buf[ie_idx].code == SYN_REPORT) {
+            event_ignoring_dropped_list[efl_idx] = false;
+          }
+          continue;
+        }
+        if (event_ignoring_dropped_list[efl_idx]) {
+          continue;
+        }
+        if (ie_buf[ie_idx].type != EV_KEY) {
+          continue;
+        }
+
+        if (ie_buf[ie_idx].code < KEY_FLAGS_BIT_LEN) {
+          if (ie_buf[ie_idx].value != 0) {
+            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
+              true);
+            check_panic_combo();
+          } else {
+            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
+              false);
+          }
+        }
       }
     }
 
@@ -1535,18 +1497,6 @@ netlink_done:
 
     if (input_devs_changed) {
       rebuild_pollfd_list();
-      /*
-       * A device can register (hotplug or rescan) while the panic combo is
-       * ALREADY held down: register_input_device_maybe seeds it from EVIOCGKEY
-       * at registration but it emits no later press event, so the per-press
-       * check above never runs for it and poll() would block until some
-       * unrelated event -- a held combo whose keys do not autorepeat would never
-       * fire. Check here, as startup does right after enumerate_input_devices.
-       * The per-fd full drain above has already applied every queued event on
-       * the existing devices this wakeup, so their key-state is current for
-       * this cross-device check against the freshly seeded hotplug device.
-       */
-      check_panic_combo();
     }
   }
 
