@@ -353,36 +353,52 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc
+   local live_options intended_rest intended_option missing findmnt_rc findmnt_err
 
    ## Authoritative mount check via /proc/self/mountinfo (findmnt), which is
    ## world-readable -- so a non-root '--check' (allowed; see require_root_maybe)
    ## audits correctly even for a dir whose PARENT is not traversable, e.g.
    ## /boot/efi under this package's own 0700 /boot. '--mountpoint' matches ONLY a
    ## filesystem mounted exactly at this path and prints NOTHING when the path is
-   ## absent or not a mount; 'tail -n 1' takes the top of a mount stack. test -d /
-   ## mountpoint(1) are deliberately NOT used: both need directory traversal, so
-   ## under an unreadable parent they cannot distinguish an absent dir from a
-   ## present mount -- which would either false-DEVIATION an absent /boot/efi or,
-   ## worse, fail OPEN to N/A on a present but non-compliant mount.
+   ## absent or not a mount. test -d / mountpoint(1) are deliberately NOT used:
+   ## both need directory traversal, so under an unreadable parent they cannot
+   ## distinguish an absent dir from a present mount -- which would either
+   ## false-DEVIATION an absent /boot/efi or, worse, fail OPEN to N/A on a present
+   ## but non-compliant mount.
+   ##
+   ## No pipe to 'tail': under 'set -o pipefail' a tail failure would overwrite
+   ## findmnt's own rc and MASK it (a non-compliant rc-0 mount, or an exec-failure
+   ## rc 127, both then seen as rc 1 with empty output), failing the audit OPEN.
+   ## Capture stdout directly in this shell (NOT via a $()-group that would make
+   ## the assignment local to a subshell) and take the top-of-stack row with
+   ## parameter expansion.
    findmnt_rc=0
-   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
-   ## findmnt's exit status is BINARY for its OWN outcome -- 0 printed a match, 1
-   ## ran but matched nothing (findmnt(8) EXIT STATUS) -- so it cannot separate
-   ## "not a mount" from an internal read error (both rc 1); the OUTPUT settles
-   ## those. But a FAILURE TO RUN is distinguishable and must NOT be swallowed: a
-   ## missing/not-executable findmnt or tail (rc 127/126) or a crash/signal
-   ## (rc > 128) comes back rc >= 2, and treating that as "nothing mounted" would
-   ## fail the audit OPEN (every mount silently N/A, clean exit). Fail CLOSED.
-   if [ "${findmnt_rc}" -ge 2 ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' error running findmnt (rc: '${findmnt_rc}')"
+   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" 2>/dev/null)" || findmnt_rc="$?"
+   live_options="${live_options##*$'\n'}"
+   ## findmnt rc: 0 matched, 1 ran-but-nothing OR an internal error, >= 2 failed
+   ## to execute / died on a signal (findmnt(8) EXIT STATUS). A broken audit must
+   ## fail CLOSED, never pass every mount as a silent N/A:
+   ##   - rc >= 2 (missing / not-executable / crash) is unambiguously an error.
+   ##   - rc 1 alone cannot separate a genuine no-match from a read error (both
+   ##     empty stdout), BUT findmnt is SILENT on a no-match and prints a
+   ##     diagnostic to stderr on an error (verified) -- so a non-zero rc WITH a
+   ##     stderr diagnostic is an error (e.g. /proc/self/mountinfo unreadable).
+   ##     Re-query stderr only in the rare non-zero case to tell them apart.
+   findmnt_err=""
+   if [ "${findmnt_rc}" -ne 0 ] ; then
+      ## '|| true': findmnt exits non-zero here by definition; only its stderr
+      ## is wanted, and an unguarded failing command substitution aborts errexit.
+      findmnt_err="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" 2>&1 1>/dev/null)" || true
+   fi
+   if [ "${findmnt_rc}" -ge 2 ] || [ -n "${findmnt_err}" ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount table (findmnt rc: '${findmnt_rc}')"
       deviation_count=$((deviation_count + 1))
       return 0
    fi
-   ## rc 0 (match) or rc 1 (ran, nothing mounted here). Output is authoritative:
-   ## empty => N/A (an absent /boot/efi on a BIOS host, an unmounted optional dir,
-   ## an absent /run/user/<uid>). No fail-open on a real mount: a present but
-   ## non-compliant mount still PRINTS its (wrong) options and is audited.
+   ## rc 0 (match) or rc 1 with no diagnostic (ran, nothing mounted here). Output
+   ## is authoritative: empty => N/A (an absent /boot/efi on a BIOS host, an
+   ## unmounted optional dir, an absent /run/user/<uid>). No fail-open on a real
+   ## mount: a present but non-compliant mount still PRINTS its (wrong) options.
    if [ -z "${live_options}" ] ; then
       "${output_command[@]}" "N/A: '${mount_folder}' is not a mount point"
       return 0
