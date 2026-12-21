@@ -1497,6 +1497,15 @@ netlink_done:
 
     if (input_devs_changed) {
       rebuild_pollfd_list();
+      /*
+       * A device can register (hotplug or rescan) while the panic combo is
+       * ALREADY held down: its key state is seeded once from EVIOCGKEY at
+       * registration, but no EV_KEY press event follows, so the per-press check
+       * above never runs for it. Check here -- as startup does right after
+       * enumerate_input_devices -- or poll() would block until some unrelated
+       * event, and a held combo whose keys do not autorepeat would never fire.
+       */
+      check_panic_combo();
     }
   }
 
