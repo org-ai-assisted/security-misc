@@ -23,6 +23,11 @@ DEBUG="${DEBUG:-false}"
 root_devices[0]=''
 debug_maybe=()
 
+if [ ! -x '/usr/bin/emerg-shutdown' ]; then
+  printf '%s\n' 'emerg-shutdown binary /usr/bin/emerg-shutdown is missing or not executable!' >&2
+  exit 1
+fi
+
 ## Read emergency shutdown key configuration
 for config_file in /etc/security-misc/emerg-shutdown/*.conf /usr/local/etc/security-misc/emerg-shutdown/*.conf; do
   if [ -f "${config_file}" ]; then
@@ -44,16 +49,6 @@ if [ "${in_dracut}" = 'true' ]; then
 else
   ## Find the devices that make up the root device
   readarray -t root_devices < <(/usr/libexec/helper-scripts/get-backing-devices-for-mountpoint '/') || true;
-
-  ## emerg-shutdown is built to /usr/bin/emerg-shutdown by the package postinst
-  ## (build-emerg-shutdown) and locks its own pages into RAM at startup with
-  ## mlockall, so it stays crash-immune without living in tmpfs /run -- which
-  ## remount-secure makes noexec. Assert the install-time build is present and
-  ## fail loud if not, rather than silently compiling at boot into /run.
-  if [ ! -x '/usr/bin/emerg-shutdown' ]; then
-    printf '%s\n' 'emerg-shutdown binary /usr/bin/emerg-shutdown is missing or not executable!' >&2
-    exit 1
-  fi
 
   ## memlockd daemonizes itself, so no need to background it.
   memlockd -c /usr/share/security-misc/security-misc-memlockd.cfg || true

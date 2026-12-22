@@ -19,7 +19,6 @@ export LC_ALL=C
 for config_file in /etc/security-misc/emerg-shutdown/*.conf /usr/local/etc/security-misc/emerg-shutdown/*.conf; do
   if [ -f "${config_file}" ]; then
     bash -n "${config_file}"
-    ## Runtime admin config; no static path to analyze.
     # shellcheck disable=SC1090
     source "${config_file}"
   fi
