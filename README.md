@@ -775,7 +775,7 @@ See:
 - `/etc/security/namespace.d/30_security-misc.conf`
 - `/usr/libexec/security-misc/pam-namespace-init`
 - `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`
-- `/usr/lib/systemd/system/run-pam-namespace.mount`
+- `/usr/lib/systemd/system/run-pam_namespace.mount`
 - https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
 
 ### SUID / SGID removal and permission hardening
@@ -836,7 +836,7 @@ See:
 - Forcibly powers off the system if a user-configurable "panic key sequence"
   is pressed (Ctrl+Alt+End by default).
 - Forcibly powers off the system if
-  `sudo /run/emerg-shutdown --instant-shutdown` is called.
+  `sudo /usr/bin/emerg-shutdown --instant-shutdown` is called.
 - Optional - Forcibly powers off the system if shutdown gets stuck for longer
   than a user-configurable number of seconds (30 by default). Requires tuning
   by the user to function properly, see notes in

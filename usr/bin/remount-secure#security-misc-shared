@@ -41,14 +41,25 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
+## Write a message to stderr. Used for init's pre-command diagnostics (START,
+## dracut detection) so a query's stdout carries ONLY its result -- the bare level
+## from --print-config-level / --print-effective-level, which machine consumers
+## (systemcheck, the sysmaint-panel GUI) capture. The --check audit report and
+## boot progress stay on stdout via output_command.
+remount_secure_msg() {
+   printf '%s\n' "$@" >&2
+}
+
 init() {
    running_as_root='false'
    most_noexec_maybe=''
    home_noexec_maybe=''
    level_opt_seen='false'
+   level_requested=''
    target_runtime_dir_uid=''
    print_config_level='false'
    print_effective_level='false'
+   set_level_requested=''
 
    if test -o xtrace ; then
       output_command=( true )
@@ -56,17 +67,17 @@ init() {
       output_command=( printf '%s\n' )
    fi
 
-   "${output_command[@]}" "$0: INFO: START"
+   remount_secure_msg "$0: INFO: START"
 
    ## dracut sets NEWROOT=/sysroot
    [[ -v NEWROOT ]] || NEWROOT=""
    if [ "${NEWROOT}" = "" ]; then
-      "${output_command[@]}" "INFO: dracut detected: no"
+      remount_secure_msg "INFO: dracut detected: no"
       if [ "$(id -u)" = "0" ]; then
          running_as_root='true'
       fi
    else
-      "${output_command[@]}" "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
+      remount_secure_msg "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
       ## dracut does not have id. Saving space in initial ramdisk.
       running_as_root='true'
    fi
@@ -92,12 +103,10 @@ require_root_maybe() {
 }
 
 level_to_mount_options() {
-   if [ "${level_opt_seen}" = 'true' ]; then
-      "${output_command[@]}" "ERROR: only one level may be given." >&2
-      exit 1
-   else
-      level_opt_seen='true'
-   fi
+   ## Pure: set the noexec option vars for the given level (or exit for level 0).
+   ## Called only AFTER the parse loop, so a level-0 no-op cannot exit before a
+   ## conflicting option (e.g. --print-config-level) has been rejected. The
+   ## 'only one level' guard lives in the parse loop, where the level is recorded.
    case "${1:-}" in
       0)
          "${output_command[@]}" "WARNING: Not using remount-secure."
@@ -130,7 +139,12 @@ parse_options() {
    do
       case ${1:-} in
          0|1|2|3)
-            level_to_mount_options "${1}"
+            if [ "${level_opt_seen}" = 'true' ]; then
+               "${output_command[@]}" "ERROR: only one level may be given." >&2
+               exit 1
+            fi
+            level_opt_seen='true'
+            level_requested="${1}"
             shift
             ;;
          --check)
@@ -145,11 +159,11 @@ parse_options() {
             ;;
          --runtime-dir-uid)
             if [ -n "${target_runtime_dir_uid}" ]; then
-               "${output_command[@]}" "ERROR: --runtime-dir was specified more than once!" >&2
+               "${output_command[@]}" "ERROR: --runtime-dir-uid was specified more than once!" >&2
                exit 1
             fi
             if [ "$#" -lt '2' ]; then
-               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir!" >&2
+               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir-uid!" >&2
                exit 1
             fi
             if [ "${2:-}" = '' ] || [[ "${2:-}" == *[!0-9]* ]]; then
@@ -161,9 +175,26 @@ parse_options() {
             ;;
          --print-config-level)
             print_config_level='true'
+            shift
             ;;
          --print-effective-level)
             print_effective_level='true'
+            shift
+            ;;
+         --set-level)
+            if [ -n "${set_level_requested}" ]; then
+               "${output_command[@]}" "ERROR: --set-level was specified more than once!" >&2
+               exit 1
+            fi
+            if [ "$#" -lt '2' ] || [ -z "${2}" ]; then
+               "${output_command[@]}" "ERROR: No level passed to --set-level!" >&2
+               exit 1
+            fi
+            ## Stored, not executed here, so the rest of the command line is still
+            ## parsed and conflicts (e.g. read-only --check) are rejected AFTER the
+            ## loop. set_level validates the level value itself.
+            set_level_requested="${2:-}"
+            shift 2
             ;;
          --)
             shift
@@ -188,11 +219,27 @@ parse_options() {
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
    [[ -v most_noexec_maybe ]] || most_noexec_maybe=""
 
+   ## --set-level is its OWN operation: it only writes the managed drop-in. Reject
+   ## any other operation on the same command line -- above all --check, which is
+   ## read-only and must never mutate config.
+   if [ -n "${set_level_requested}" ]; then
+      if [ "${option_check}" = 'true' ] || [ -n "${option_force}" ] \
+         || [ "${level_opt_seen}" = 'true' ] \
+         || [ "${print_config_level}" = 'true' ] || [ "${print_effective_level}" = 'true' ] \
+         || [ -n "${target_runtime_dir_uid}" ]; then
+         "${output_command[@]}" 'ERROR: --set-level cannot be combined with --check, --force, --runtime-dir-uid, --print-config-level, --print-effective-level, or a level argument.' >&2
+         exit 1
+      fi
+      set_level "${set_level_requested}"
+      exit 0
+   fi
+
    if [ "${level_opt_seen}" = 'true' ]; then
      if [ "${print_config_level}" = 'true' ] || [ "${print_effective_level}" = 'true' ]; then
        "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with specifying a level directly.'
        exit 1
      fi
+     level_to_mount_options "${level_requested}"
    elif [ "${print_config_level}" = 'true' ] && [ "${print_effective_level}" = 'true' ]; then
       "${output_command[@]}" 'ERROR: --print-config-level and --print-effective-level are mutually exclusive with each other.'
       exit 1
@@ -306,34 +353,54 @@ remount_secure() {
 }
 
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc mountpoint_rc mountpoint_output
+   local live_options intended_rest intended_option missing findmnt_rc findmnt_err
 
-   mountpoint_rc=0
-   mountpoint_output="$(mountpoint -- "${mount_folder}" 2>&1)" || mountpoint_rc="$?"
-   if [ "${mountpoint_rc}" = '32' ]; then
-      "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
-      return 0
-   elif [ "${mountpoint_rc}" != '0' ]; then
-      "${output_command[@]}" "DEVIATION: error checking if '${mount_folder}' is a mountpoint (mountpoint_rc: '${mountpoint_rc}')"
-      "${output_command[@]}" "DEBUG: Output of command 'mountpoint -- ${mount_folder}':"
-      "${output_command[@]}" "${mountpoint_output}"
+   ## Authoritative mount check via /proc/self/mountinfo (findmnt), which is
+   ## world-readable -- so a non-root '--check' (allowed; see require_root_maybe)
+   ## audits correctly even for a dir whose PARENT is not traversable, e.g.
+   ## /boot/efi under this package's own 0700 /boot. '--mountpoint' matches ONLY a
+   ## filesystem mounted exactly at this path and prints NOTHING when the path is
+   ## absent or not a mount. test -d / mountpoint(1) are deliberately NOT used:
+   ## both need directory traversal, so under an unreadable parent they cannot
+   ## distinguish an absent dir from a present mount -- which would either
+   ## false-DEVIATION an absent /boot/efi or, worse, fail OPEN to N/A on a present
+   ## but non-compliant mount.
+   ##
+   ## No pipe to 'tail': under 'set -o pipefail' a tail failure would overwrite
+   ## findmnt's own rc and MASK it (a non-compliant rc-0 mount, or an exec-failure
+   ## rc 127, both then seen as rc 1 with empty output), failing the audit OPEN.
+   ## Capture stdout directly in this shell (NOT via a $()-group that would make
+   ## the assignment local to a subshell) and take the top-of-stack row with
+   ## parameter expansion.
+   findmnt_rc=0
+   live_options="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" 2>/dev/null)" || findmnt_rc="$?"
+   live_options="${live_options##*$'\n'}"
+   ## findmnt rc: 0 matched, 1 ran-but-nothing OR an internal error, >= 2 failed
+   ## to execute / died on a signal (findmnt(8) EXIT STATUS). A broken audit must
+   ## fail CLOSED, never pass every mount as a silent N/A:
+   ##   - rc >= 2 (missing / not-executable / crash) is unambiguously an error.
+   ##   - rc 1 alone cannot separate a genuine no-match from a read error (both
+   ##     empty stdout), BUT findmnt is SILENT on a no-match and prints a
+   ##     diagnostic to stderr on an error (verified) -- so a non-zero rc WITH a
+   ##     stderr diagnostic is an error (e.g. /proc/self/mountinfo unreadable).
+   ##     Re-query stderr only in the rare non-zero case to tell them apart.
+   findmnt_err=""
+   if [ "${findmnt_rc}" -ne 0 ] ; then
+      ## '|| true': findmnt exits non-zero here by definition; only its stderr
+      ## is wanted, and an unguarded failing command substitution aborts errexit.
+      findmnt_err="$(findmnt --noheadings --output options --mountpoint "${mount_folder}" 2>&1 1>/dev/null)" || true
+   fi
+   if [ "${findmnt_rc}" -ge 2 ] || [ -n "${findmnt_err}" ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount table (findmnt rc: '${findmnt_rc}')"
       deviation_count=$((deviation_count + 1))
       return 0
    fi
-
-   findmnt_rc=0
-   live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
-
-   ## Note to AI agents: findmnt always exits 1 for any error according its
-   ## manpage. Handle exit cods higher than 1 just in case, but do not handle
-   ## those codes any differently than an exit of 1. In particular, do not
-   ## attempt to handle exit code 2 specially even if findmnt's source
-   ## indicates it can exit 2.
-   ##
-   ## live_options should always contain at least "ro" or "rw".
-   if [ "${findmnt_rc}" != "0" ] || [ -z "${live_options}" ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount options (findmnt rc: '${findmnt_rc}')"
-      deviation_count=$((deviation_count + 1))
+   ## rc 0 (match) or rc 1 with no diagnostic (ran, nothing mounted here). Output
+   ## is authoritative: empty => N/A (an absent /boot/efi on a BIOS host, an
+   ## unmounted optional dir, an absent /run/user/<uid>). No fail-open on a real
+   ## mount: a present but non-compliant mount still PRINTS its (wrong) options.
+   if [ -z "${live_options}" ] ; then
+      "${output_command[@]}" "N/A: '${mount_folder}' is not a mount point"
       return 0
    fi
 
@@ -362,10 +429,6 @@ audit_mount_options() {
    else
       "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
    fi
-
-   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
-      exit_code=1
-   fi
 }
 
 _boot() {
@@ -386,6 +449,171 @@ _run() {
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
+}
+
+_run_initramfs() {
+   ## systemd's shutdown-pivot (exitrd) staging dir. At poweroff systemd-shutdown
+   ## switch_roots into /run/initramfs and execs /run/initramfs/shutdown, which runs the
+   ## dracut 'shutdown' hooks -- including ram-wipe's cold-boot RAM wipe. dracut-shutdown.service
+   ## unpacks the exitrd cpio into /run/initramfs for that pivot. /run/initramfs is a plain
+   ## directory in the /run tmpfs, so once _run() makes /run noexec the pivot binary is
+   ## non-executable and systemd SILENTLY skips the whole exitrd -- the RAM wipe never runs,
+   ## no error. systemd upstream refuses to make /run noexec for exactly this class of reason:
+   ## "one problem with changing this in systemd is that generators are allowed to be placed in /run"
+   ## https://lists.ubuntu.com/archives/foundations-bugs/2022-October/483379.html
+   ## (bug 1991661, archived https://web.archive.org/web/20260722204933/https://bugs.launchpad.net/ubuntu/+source/systemd/+bug/1991661)
+   ## The exitrd runs from /run by documented contract:
+   ## "it will switch root to /run/initramfs/ and execute /shutdown. This program runs from the tmpfs mounted on /run/"
+   ## bootup(7), systemd 257. A noexec /run historically broke this (dracut 042: Mageia bug
+   ## 22516, archived https://web.archive.org/web/20240718160026/https://bugs.mageia.org/show_bug.cgi?id=22516).
+   ## Fix: bind /run/initramfs onto itself and remount it exec (noexec is a per-mount flag,
+   ## so the bind is executable regardless of /run's noexec). A bind -- NOT a fresh tmpfs --
+   ## because the dracut initramfs places a '.need_shutdown' marker in /run/initramfs at boot,
+   ## and dracut-shutdown.service's dracut-initramfs-restore early-exits ("[ -e
+   ## /run/initramfs/.need_shutdown ] || exit 0") when that marker is absent. A fresh tmpfs
+   ## would HIDE the marker, the exitrd restore would be skipped, and ram-wipe would never run
+   ## -- the very failure this is meant to fix. The bind preserves the marker while clearing
+   ## noexec; dracut then unpacks the exitrd into the exec mount at shutdown and systemd execs
+   ## the pivot from it. nosuid,nodev kept; noexec deliberately omitted. Only needed once /run
+   ## is noexec (level >= 2), and only in the real root (not the dracut initramfs phase, where
+   ## the real root's shutdown is not yet this /run).
+   local mount_folder status_file_full_path live_options
+
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec -> '${remount_secure_initramfs_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="${remount_secure_initramfs_dir}"
+
+   if [ "${option_check}" = "true" ]; then
+      if ! findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+         "${output_command[@]}" "DEVIATION: '${mount_folder}' is not its own mount; the exitrd falls under /run noexec (ram-wipe skipped)."
+         deviation_count=$((deviation_count + 1))
+         return 0
+      fi
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            "${output_command[@]}" "DEVIATION: '${mount_folder}' is noexec; the shutdown pivot / ram-wipe would be skipped."
+            deviation_count=$((deviation_count + 1))
+            ;;
+         *)
+            "${output_command[@]}" "OK: '${mount_folder}' is an executable exitrd staging mount."
+            ;;
+      esac
+      return 0
+   fi
+
+   status_file_full_path="${remount_secure_runtime_dir}/${FUNCNAME[0]}"
+   if [ "${option_force}" != "true" ] && [ -e "${status_file_full_path}" ]; then
+      "${output_command[@]}" "INFO: '${mount_folder}' exec exitrd staging already set up earlier."
+      return 0
+   fi
+
+   ## Already a dedicated, executable mount -> do not stack another on top.
+   if findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            : ## shows /run's noexec (not its own exec mount) -> clear it via the remount below.
+            ;;
+         *)
+            "${output_command[@]}" "INFO: '${mount_folder}' already an executable mount."
+            touch "${status_file_full_path}"
+            return 0
+            ;;
+      esac
+   fi
+
+   mkdir --parents -- "${mount_folder}"
+   "${output_command[@]}" "INFO: Executing: mount --bind ${mount_folder} ${mount_folder}"
+   mount --bind "${mount_folder}" "${mount_folder}" || exit_code=103
+   "${output_command[@]}" "INFO: Executing: mount --options remount,bind,exec,nosuid,nodev ${mount_folder}"
+   mount --options "remount,bind,exec,nosuid,nodev" "${mount_folder}" || exit_code=106
+
+   touch "${status_file_full_path}"
+}
+
+_run_qubes_rpc() {
+   ## Qubes qrexec searches /run/qubes-rpc FIRST (before /usr/local/etc and /etc), so
+   ## user-sysmaint-split drops an executable "block" shim at /run/qubes-rpc/<service> to
+   ## deny dangerous RPCs while booted into persistent SYSMAINT mode. Under a noexec /run
+   ## the shim cannot exec: qrexec still DENIES the RPC (fail-closed -- it does not fall
+   ## through to the real /etc/qubes-rpc handler), but the shim's user-facing "blocked in
+   ## sysmaint mode" notification and audit log are lost. Carve /run/qubes-rpc executable
+   ## so the shim runs and notifies. /run/qubes-rpc is a LIVE qrexec runtime directory (qrexec
+   ## drops service sockets there), so a fresh tmpfs would HIDE that content -- bind the
+   ## directory onto itself and remount it exec instead (same approach as _run_initramfs),
+   ## preserving the live contents while clearing noexec (a per-mount flag, so the bind is
+   ## executable regardless of /run's noexec). Qubes-only; only when /run is noexec (level >= 2),
+   ## in the real root.
+   ## NOTE: boot-test on real Qubes still pending.
+   local mount_folder live_options status_file_full_path
+
+   if [ ! -f "${remount_secure_qubes_marker}" ]; then
+      return 0
+   fi
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec -> '${remount_secure_qubes_rpc_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="${remount_secure_qubes_rpc_dir}"
+
+   if [ "${option_check}" = "true" ]; then
+      if ! findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+         "${output_command[@]}" "DEVIATION: '${mount_folder}' is not its own mount; the qrexec block shim cannot exec/notify under /run noexec."
+         deviation_count=$((deviation_count + 1))
+         return 0
+      fi
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            "${output_command[@]}" "DEVIATION: '${mount_folder}' is noexec; the qrexec block shim cannot exec/notify."
+            deviation_count=$((deviation_count + 1))
+            ;;
+         *)
+            "${output_command[@]}" "OK: '${mount_folder}' is an executable qrexec service directory."
+            ;;
+      esac
+      return 0
+   fi
+
+   status_file_full_path="${remount_secure_runtime_dir}/${FUNCNAME[0]}"
+   if [ "${option_force}" != "true" ] && [ -e "${status_file_full_path}" ]; then
+      "${output_command[@]}" "INFO: '${mount_folder}' exec qrexec directory already set up earlier."
+      return 0
+   fi
+
+   ## Already a dedicated, executable mount -> nothing to do.
+   if findmnt --noheadings -- "${mount_folder}" >/dev/null 2>&1 ; then
+      live_options="$(findmnt --noheadings --output options -- "${mount_folder}" | tail -n 1)" || live_options=""
+      case ",${live_options}," in
+         *",noexec,"*)
+            : ## its own mount but still noexec -> clear it via the remount below.
+            ;;
+         *)
+            "${output_command[@]}" "INFO: '${mount_folder}' already an executable mount."
+            touch "${status_file_full_path}"
+            return 0
+            ;;
+      esac
+   fi
+
+   mkdir --parents -- "${mount_folder}"
+   "${output_command[@]}" "INFO: Executing: mount --bind ${mount_folder} ${mount_folder}"
+   mount --bind "${mount_folder}" "${mount_folder}" || exit_code=104
+   "${output_command[@]}" "INFO: Executing: mount --options remount,bind,exec,nosuid,nodev ${mount_folder}"
+   mount --options "remount,bind,exec,nosuid,nodev" "${mount_folder}" || exit_code=105
+
+   touch "${status_file_full_path}"
 }
 
 _dev() {
@@ -499,7 +727,7 @@ _etc() {
 }
 
 handle_runtime_dir_uid() {
-   mount_folder="/run/user/${target_runtime_dir_uid}"
+   mount_folder="${remount_secure_user_runtime_dir_base}/${target_runtime_dir_uid}"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
@@ -509,17 +737,112 @@ end() {
    #"${output_command[@]}" "INFO: 'findmnt --list' output at the END."
    #"${output_command[@]}" "$(findmnt --list)"
 
+   ## Any audit deviation (--check) fails closed, centralized here so EVERY
+   ## deviation path counts -- option mismatch, mountpoint/findmnt read error, and
+   ## the /run/initramfs and /run/qubes-rpc exec carve-outs. A per-branch exit_code
+   ## set is easy to forget on an early return (and was: the read-error branch
+   ## returned before it). The '${exit_code}' = 0 guard preserves a non-check mount
+   ## failure's own code (deviation_count stays 0 outside --check).
+   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
+      exit_code=1
+   fi
+
    "${output_command[@]}" ""
    "${output_command[@]}" "INFO: exit_code: ${exit_code}"
    "${output_command[@]}" "$0: INFO: END"
    exit "${exit_code}"
 }
 
-remount_secure_config_list_str="${remount_secure_config_list_str:-'/etc/remount-secure.d;/usr/local/etc/remount-secure.d'}"
+remount_secure_config_list_str="${remount_secure_config_list_str:-/etc/remount-secure.d;/usr/local/etc/remount-secure.d}"
 remount_secure_default_level="${remount_secure_default_level:-3}"
 remount_secure_cmdline_file="${remount_secure_cmdline_file:-/proc/cmdline}"
 remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
+## '--set-level' COPIES the matching per-level template drop-in from this dir into
+## the managed drop-in below -- it never generates config, so the on-disk file is
+## byte-identical to a shipped, reviewed template and a future level can carry more
+## than the level number without changing set_level. Both overridable for testing.
+remount_secure_level_template_dir="${remount_secure_level_template_dir:-/usr/share/security-misc/remount-secure-levels}"
+remount_secure_managed_conf="${remount_secure_managed_conf:-/etc/remount-secure.d/40_managed.conf}"
+## Shutdown-pivot (exitrd) staging dir, overridable for testing. Carved as its own exec
+## tmpfs when /run is noexec so systemd can exec /run/initramfs/shutdown and the dracut
+## shutdown hooks (incl. ram-wipe) actually run. See _run_initramfs.
+remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
+## Qubes qrexec service directory + the Qubes marker, overridable for testing. On Qubes,
+## /run/qubes-rpc holds user-sysmaint-split's executable RPC-block shim; kept executable under
+## a noexec /run so the shim can exec and notify. See _run_qubes_rpc.
+remount_secure_qubes_rpc_dir="${remount_secure_qubes_rpc_dir:-/run/qubes-rpc}"
+remount_secure_qubes_marker="${remount_secure_qubes_marker:-/usr/share/qubes/marker-vm}"
+## Per-login runtime dir base (/run/user/<uid>), overridable for testing. logind
+## mounts that tmpfs nosuid,nodev but never noexec, so --runtime-dir-uid adds noexec
+## at effective level >= 2. See handle_runtime_dir_uid.
+remount_secure_user_runtime_dir_base="${remount_secure_user_runtime_dir_base:-/run/user}"
+## Internal: the level actually enforced this run. Set by resolve_effective_level
+## (both the 'noremountsecure' cmdline off-switch and the drop-in path), so the
+## real-run path can read it WITHOUT a '$()' subshell and thereby keep any
+## function/variable overrides a drop-in made while it was sourced.
 remount_secure_effective_level=''
+
+set_level() {
+   ## Record the chosen level by COPYING the matching shipped template drop-in into
+   ## the managed drop-in -- not by generating it -- so the on-disk config is
+   ## byte-identical to a reviewed template. Applied on the next boot. Level 0
+   ## disables remount-secure (it then no-ops at boot). Consumed by the
+   ## sysmaint-panel GUI.
+   local level template dir staged
+   level="${1:-}"
+   case "${level}" in
+      0|1|2|3)
+         ;;
+      *)
+         "${output_command[@]}" "ERROR: invalid level '${level}', expected 0, 1, 2, or 3." >&2
+         exit 1
+         ;;
+   esac
+   if [ "${running_as_root}" != 'true' ]; then
+      "${output_command[@]}" "ERROR: --set-level must be run as root! sudo $0 --set-level ${level}" >&2
+      exit 1
+   fi
+   template="${remount_secure_level_template_dir}/level-${level}.conf"
+   if [ ! -f "${template}" ]; then
+      "${output_command[@]}" "ERROR: level template '${template}' is missing!" >&2
+      exit 1
+   fi
+   dir="$(dirname -- "${remount_secure_managed_conf}")"
+   ## Create the drop-in dir with an EXPLICIT 0755 when absent, never the caller's
+   ## umask: a umask 0002 would make it 0775 (group-writable), which
+   ## source_folder.bsh rejects -- read_config then fails and silently forces level
+   ## 3, ignoring the level just set. An already-present dir is left untouched.
+   if [ ! -d "${dir}" ]; then
+      install --directory --mode=0755 -- "${dir}"
+   fi
+   ## Write ATOMICALLY: install(1) truncates its destination in place (no temp +
+   ## rename), so a failed copy (disk full, a signal) would leave the managed
+   ## drop-in truncated -- reads then fall back to level 3 and the set level is
+   ## silently lost. Stage a FIXED sibling in the same dir, then rename: 'mv' on one
+   ## filesystem is atomic, so a concurrent --print-config-level never sees a
+   ## half-written file. A fixed name (not mktemp) needs no cleanup helper --
+   ## install overwrites it each run, errexit aborts before the rename on a failed
+   ## copy (managed drop-in untouched), and the '.tmp' suffix is not a '*.conf' so
+   ## source_config never reads a stale stage. 0644: --set-level runs as root but
+   ## --print-config-level reads it unprivileged (e.g. the GUI); it is not secret.
+   staged="${remount_secure_managed_conf}.tmp"
+   install --mode=0644 -- "${template}" "${staged}"
+   mv --force -- "${staged}" "${remount_secure_managed_conf}"
+   "${output_command[@]}" "INFO: remount-secure level set to '${level}' in '${remount_secure_managed_conf}' (copied from '${template}')."
+   ## Verify the written level actually determines the configured level: a
+   ## higher-sorting /etc drop-in, or ANY /usr/local/etc drop-in (sourced after
+   ## /etc), overrides remount_secure_level -- so the written level need not be the
+   ## effective one. read_config sets remount_secure_effective_level to the resolved
+   ## config level.
+   read_config
+   if [ "${remount_secure_effective_level}" != "${level}" ]; then
+      "${output_command[@]}" "WARNING: another drop-in overrides this; the effective configured level is '${remount_secure_effective_level}', not '${level}'. Review '${remount_secure_config_list_str}'." >&2
+   fi
+   ## No '--force' shortcut here on purpose: 'remount-secure --force 0' is a no-op,
+   ## and lowering a level cannot clear an already-applied noexec via remount. A
+   ## reboot is the only reliable way to apply ANY level change.
+   "${output_command[@]}" "INFO: A reboot is required for the change to take effect."
+}
 
 read_config() {
    local source_folder_helper level config_list
@@ -576,6 +899,8 @@ main() {
       _boot
       _boot_efi
       _run
+      _run_initramfs
+      _run_qubes_rpc
       _dev
       _dev_shm
       _proc

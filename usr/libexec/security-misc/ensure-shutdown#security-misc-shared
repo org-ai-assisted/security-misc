@@ -7,6 +7,8 @@ set -o errexit
 set -o nounset
 set -o errtrace
 set -o pipefail
+shopt -s inherit_errexit
+shopt -s shift_verbose
 
 source /usr/libexec/helper-scripts/strings.bsh
 
@@ -17,6 +19,8 @@ export LC_ALL=C
 for config_file in /etc/security-misc/emerg-shutdown/*.conf /usr/local/etc/security-misc/emerg-shutdown/*.conf; do
   if [ -f "${config_file}" ]; then
     bash -n "${config_file}"
+    ## Runtime admin config; no static path to analyze.
+    # shellcheck disable=SC1090
     source "${config_file}"
   fi
 done
@@ -25,7 +29,7 @@ if [ -z "${ENSURE_SHUTDOWN_TIMEOUT:-}" ] \
   ENSURE_SHUTDOWN_TIMEOUT=30;
 fi
 
-/run/emerg-shutdown --monitor-fifo "--timeout=${ENSURE_SHUTDOWN_TIMEOUT}" &
+/usr/bin/emerg-shutdown --monitor-fifo "--timeout=${ENSURE_SHUTDOWN_TIMEOUT}" &
 sleep 1
 disown
 exit 0
