@@ -2,9 +2,7 @@
 ## See the file COPYING for copying conditions.
 ##
 ## Managed by 'remount-secure --set-level'. Do not edit by hand.
-## '--set-level 2' copies this template verbatim from
-## /usr/share/security-misc/remount-secure-levels/level-2.conf into the managed
-## drop-in /etc/remount-secure.d/40_managed.conf.
+##
 ## https://www.kicksecure.com/wiki/Noexec
 ##
 ## Level 2: nosuid,nodev + noexec on all writable mounts except /home.

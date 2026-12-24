@@ -10,28 +10,6 @@
 ## https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
 ## man namespace.conf
 
-## Root reached by elevation (sudo, su -) gets the SYSTEM instance of these
-## directories, not the calling user's. The pam-config (namespace-security-misc)
-## runs a second, uid-0-gated `pam_namespace.so unmnt_only` that unshares and
-## unmounts the inherited per-user binds, so root never silently operates inside
-## a mount view an unprivileged user primed (a categorical privilege-escalation
-## surface). The caller's own session is unaffected (the unmount happens in the
-## elevated process's fresh namespace).
-##
-## Accepted consequence: a user->root /tmp handoff such as
-## `echo x >/tmp/f; sudo cat /tmp/f` no longer works. Do both sides as root,
-## redirect in the caller (`sudo cat </tmp/f`), or use a non-/tmp path.
-##
-## On user-sysmaint-split systems the sanctioned elevation path is the `sysmaint`
-## session: the daily `user` session cannot sudo/su/pkexec at all (sudo is gated
-## off by file permission + privleap, not group membership), so root-via-sudo is
-## in practice the sysmaint admin. That is exactly the case this hardens.
-## https://www.kicksecure.com/wiki/sysmaint
-
-## /tmp and /dev/shm instances live on a dedicated hardened tmpfs mounted at
-## /run/pam_namespace (nosuid,nodev,noexec), not on disk. For why the path is
-## named with an underscore see run-pam_namespace.mount. /var/tmp uses an
-## on-disk instance parent so it persists across reboots.
 /tmp       /run/pam_namespace/tmp-inst/   user:iscript=/usr/libexec/security-misc/pam-namespace-init   root
 /var/tmp   /var/tmp/tmp-inst/             user   root
 /dev/shm   /run/pam_namespace/shm-inst/   user   root

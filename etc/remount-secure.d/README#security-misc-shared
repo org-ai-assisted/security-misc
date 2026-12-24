@@ -17,7 +17,11 @@ value between 0 and 3 inclusive.
    /home.
 3: Additionally remount /home with the noexec option. (This is the default.)
 
+If you wish to disable remount-secure for a single boot, add 'noremountsecure'
+to the kernel command line in GRUB during bootup.
+
 For more information see:
 
 https://www.kicksecure.com/wiki/Noexec
 https://www.kicksecure.com/wiki/Dev/remount-secure
+https://www.kicksecure.com/wiki/Grub#Temporary_Kernel_Boot_Parameter_Change

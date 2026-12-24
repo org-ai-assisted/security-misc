@@ -2,11 +2,8 @@
 ## See the file COPYING for copying conditions.
 ##
 ## Managed by 'remount-secure --set-level'. Do not edit by hand.
-## '--set-level 3' copies this template verbatim from
-## /usr/share/security-misc/remount-secure-levels/level-3.conf into the managed
-## drop-in /etc/remount-secure.d/40_managed.conf.
+##
 ## https://www.kicksecure.com/wiki/Noexec
 ##
-## Level 3: nosuid,nodev + noexec on all writable mounts including /home
-## (most restrictive; the built-in default when no drop-in sets a level).
+## Level 3: nosuid,nodev + noexec on all writable mounts including /home.
 remount_secure_level=3
