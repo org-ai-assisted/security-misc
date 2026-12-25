@@ -340,6 +340,20 @@ remount_secure() {
    touch "${status_file_full_path}"
 }
 
+## Returns true only if the folder provably does not exist. When running as
+## non-root, a folder below an inaccessible parent folder cannot be seen. In that
+## case, returns false, so that a missing mount is reported.
+folder_is_absent() {
+   local ancestor
+   ancestor="${1:-}"
+   [ ! -e "${ancestor}" ] || return 1
+   while [ ! -e "${ancestor}" ]; do
+      ancestor="${ancestor%/*}"
+      [ -n "${ancestor}" ] || ancestor='/'
+   done
+   [ -x "${ancestor}" ]
+}
+
 audit_mount_options() {
    local mounts_point mounts_options live_options \
      mounts_point_decoded intended_rest intended_option missing \
@@ -374,13 +388,15 @@ audit_mount_options() {
    done < "${remount_secure_mounts_file}"
 
    if [ -z "${live_options}" ]; then
+      if folder_is_absent "${mount_folder}"; then
+         ## Same as in the remount_secure function. For example, Qubes templates
+         ## do not have /boot/efi.
+         "${output_command[@]}" "N/A: '${mount_folder}' folder exists: no"
+         return 0
+      fi
+      ## An existing folder without its own mount is not hardened. Therefore not
+      ## returning here.
       "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
-      ## An absent mount is N/A, not a deviation -- consistent with remount_secure
-      ## returning 0 for a non-existent folder. Falling through to the
-      ## required-option loop would mark every option missing (empty live_options)
-      ## and fail --check on any host legitimately lacking an optional mount such
-      ## as /boot/efi.
-      return 0
    fi
 
    missing=""
