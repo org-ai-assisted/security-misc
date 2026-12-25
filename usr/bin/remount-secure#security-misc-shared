@@ -342,12 +342,15 @@ remount_secure() {
 
 ## Returns true only if the folder provably does not exist. When running as
 ## non-root, a folder below an inaccessible parent folder cannot be seen. In that
-## case, returns false, so that a missing mount is reported.
+## case, returns false, so that a missing mount is reported. '-L', because '-e'
+## is also false for a symlink with an inaccessible target.
 folder_is_absent() {
    local ancestor
    ancestor="${1:-}"
-   [ ! -e "${ancestor}" ] || return 1
-   while [ ! -e "${ancestor}" ]; do
+   if [ -e "${ancestor}" ] || [ -L "${ancestor}" ]; then
+      return 1
+   fi
+   while [ ! -e "${ancestor}" ] && [ ! -L "${ancestor}" ]; do
       ancestor="${ancestor%/*}"
       [ -n "${ancestor}" ] || ancestor='/'
    done
