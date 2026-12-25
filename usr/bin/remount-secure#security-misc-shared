@@ -375,6 +375,12 @@ audit_mount_options() {
 
    if [ -z "${live_options}" ]; then
       "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
+      ## An absent mount is N/A, not a deviation -- consistent with remount_secure
+      ## returning 0 for a non-existent folder. Falling through to the
+      ## required-option loop would mark every option missing (empty live_options)
+      ## and fail --check on any host legitimately lacking an optional mount such
+      ## as /boot/efi.
+      return 0
    fi
 
    missing=""
@@ -609,6 +615,12 @@ _etc() {
 }
 
 handle_runtime_dir_uid() {
+   ## Each /run/user/<uid> is freshly created at (re-)login and must always be
+   ## hardened. The completion marker is keyed by the calling function name
+   ## (FUNCNAME[1]), identical for every UID, so without forcing only the first
+   ## UID per boot -- and no re-login dir -- would be hardened. Force past the
+   ## marker.
+   local option_force=true
    mount_folder="${remount_secure_user_runtime_dir_base}/${target_runtime_dir_uid}"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
