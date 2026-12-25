@@ -6,6 +6,12 @@
 ## Reapplies remount-secure hardening to /run/user/UID when dir
 ## polyinstantiation is enabled.
 ##
+## Must run after pam_systemd, which creates the dir on the first login. Its
+## mount propagates into the session without noexec, and a remount in the init
+## mount namespace does not propagate. pam-auth-update sorts by descending
+## priority and pam_systemd has 0, hence 'Priority: -1' in
+## /usr/share/pam-configs/runtime-dir-noexec-security-misc.
+##
 ## Note: pam-namespace conf files support a 'mntopts' setting, but this would
 ## ignore remount-secure configuration and is therefore not used.
 

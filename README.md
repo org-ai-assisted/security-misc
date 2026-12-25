@@ -772,6 +772,7 @@ sessions for the same user see the same versions of these directories.
 See:
 
 - `/usr/share/pam-configs/namespace-security-misc`
+- `/usr/share/pam-configs/runtime-dir-noexec-security-misc`
 - `/etc/security/namespace.d/30_security-misc.conf`
 - `/usr/libexec/security-misc/pam-namespace-init`
 - `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`

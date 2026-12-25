@@ -143,6 +143,7 @@ usr/share/pam-configs/faillock-preauth-security-misc#security-misc-shared => /us
 usr/share/pam-configs/mkhomedir-security-misc#security-misc-shared => /usr/share/pam-configs/mkhomedir-security-misc
 usr/share/pam-configs/namespace-security-misc#security-misc-shared => /usr/share/pam-configs/namespace-security-misc
 usr/share/pam-configs/pam-abort-on-locked-password-security-misc#security-misc-shared => /usr/share/pam-configs/pam-abort-on-locked-password-security-misc
+usr/share/pam-configs/runtime-dir-noexec-security-misc#security-misc-shared => /usr/share/pam-configs/runtime-dir-noexec-security-misc
 usr/share/pam-configs/umask-security-misc#security-misc-shared => /usr/share/pam-configs/umask-security-misc
 usr/share/pam-configs/unix-faillock-security-misc#security-misc-shared => /usr/share/pam-configs/unix-faillock-security-misc
 usr/share/pam-configs/wheel-security-misc#security-misc-shared => /usr/share/pam-configs/wheel-security-misc
