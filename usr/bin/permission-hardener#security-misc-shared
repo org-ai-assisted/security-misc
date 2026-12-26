@@ -1046,30 +1046,30 @@ case "${1:-}" in
     ;;
   print-policy)
     load_state false
-    print_policy
+    print_policy | NO_COLOR=1 stcat
     ;;
   print-state)
     load_state false
-    print_state
+    print_state | NO_COLOR=1 stcat
     ;;
   print-policy-applied-state)
     load_state false
     apply_policy
-    print_state
+    print_state | NO_COLOR=1 stcat
     ;;
   print-diagnostics)
     printf '%s\n' '=== BEGIN PERMISSION-HARDENER DIAGNOSTICS ==='
 
     printf '%s\n' '--- BEGIN State without policy ---'
     load_state_without_policy
-    print_state
+    print_state | NO_COLOR=1 stcat
     printf '%s\n' '---   END State without policy ---'
 
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Policy without state ---'
     load_state false
-    print_policy
+    print_policy | NO_COLOR=1 stcat
     printf '%s\n' '---   END Policy without state ---'
 
     reset_global_vars
@@ -1077,27 +1077,27 @@ case "${1:-}" in
     printf '%s\n' '--- BEGIN Policy-applied-state ---'
     load_state false
     apply_policy
-    print_state
+    print_state | NO_COLOR=1 stcat
     printf '%s\n' '---   END Policy-applied state ---'
 
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Master dpkg-statoverride database ---'
-    dpkg-statoverride --list
+    dpkg-statoverride --list | NO_COLOR=1 stcat
     printf '%s\n' '---   END Master dpkg-statoverride database ---'
 
     printf '%s\n' '--- BEGIN Raw policy configuration ---'
-    print_raw_policy_config | stcat
+    print_raw_policy_config | NO_COLOR=1 stcat
     printf '%s\n' '---   END Raw policy configuration ---'
 
     printf '%s\n' '--- BEGIN Raw state data ---'
-    print_raw_state | stcat
+    print_raw_state | NO_COLOR=1 stcat
     printf '%s\n' '---   END Raw state data ---'
 
     printf '%s\n' '--- BEGIN Filesystem state audit ---'
     load_state false
     apply_policy
-    print_fs_audit | stcat
+    print_fs_audit | NO_COLOR=1 stcat
     printf '%s\n' '---   END Filesystem state audit ---'
 
     printf '%s\n' '===  END PERMISSION-HARDENER DIAGNOSTICS ==='
