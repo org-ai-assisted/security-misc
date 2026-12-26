@@ -2,7 +2,7 @@
 ## See the file COPYING for copying conditions.
 
 [Unit]
-Description=remount /home /tmp /dev/shm /run with nosuid,nodev (default) and noexec (opt-in)
+Description=Remount directories with nosuid, nodev and noexec
 Documentation=https://github.com/Kicksecure/security-misc
 
 DefaultDependencies=no
