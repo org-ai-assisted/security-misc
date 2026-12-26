@@ -1083,7 +1083,8 @@ case "${1:-}" in
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Master dpkg-statoverride database ---'
-    dpkg-statoverride --list | NO_COLOR=1 stcat
+    ## Fails when there are no overrides.
+    { dpkg-statoverride --list || true; } | NO_COLOR=1 stcat
     printf '%s\n' '---   END Master dpkg-statoverride database ---'
 
     printf '%s\n' '--- BEGIN Raw policy configuration ---'
