@@ -1087,17 +1087,17 @@ case "${1:-}" in
     printf '%s\n' '---   END Master dpkg-statoverride database ---'
 
     printf '%s\n' '--- BEGIN Raw policy configuration ---'
-    print_raw_policy_config
+    print_raw_policy_config | stcat
     printf '%s\n' '---   END Raw policy configuration ---'
 
     printf '%s\n' '--- BEGIN Raw state data ---'
-    print_raw_state
+    print_raw_state | stcat
     printf '%s\n' '---   END Raw state data ---'
 
     printf '%s\n' '--- BEGIN Filesystem state audit ---'
     load_state false
     apply_policy
-    print_fs_audit
+    print_fs_audit | stcat
     printf '%s\n' '---   END Filesystem state audit ---'
 
     printf '%s\n' '===  END PERMISSION-HARDENER DIAGNOSTICS ==='
