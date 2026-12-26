@@ -1,0 +1,39 @@
+#!/bin/bash -p
+
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## Reapplies remount-secure hardening to /run/user/UID when dir
+## polyinstantiation is enabled.
+##
+## Must run after pam_systemd, which creates the dir on the first login. Its
+## mount propagates into the session without noexec, and a remount in the init
+## mount namespace does not propagate. pam-auth-update sorts by descending
+## priority and pam_systemd has 0, hence 'Priority: -1' in
+## /usr/share/pam-configs/runtime-dir-noexec-security-misc.
+##
+## Note: pam-namespace conf files support a 'mntopts' setting, but this would
+## ignore remount-secure configuration and is therefore not used.
+
+## AI-Assisted
+
+set -o errexit
+set -o nounset
+set -o pipefail
+set -o errtrace
+shopt -s inherit_errexit
+shopt -s shift_verbose
+export LC_ALL=C
+
+## This script runs effectively SUID-root, therefore lock down $PATH for
+## safety.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+[ "${PAM_TYPE:-}" = "open_session" ] || exit 0
+
+user="${PAM_USER:-}"
+[ -n "${user}" ] || exit 0
+uid="$(/usr/bin/id --user -- "${user}" 2>/dev/null)" || exit 0
+
+/usr/bin/env --ignore-environment PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+   /usr/bin/remount-secure --runtime-dir-uid "${uid}" >/dev/null

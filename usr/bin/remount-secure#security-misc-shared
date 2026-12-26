@@ -45,6 +45,10 @@ init() {
    running_as_root='false'
    most_noexec_maybe=''
    home_noexec_maybe=''
+   level_requested=''
+   target_runtime_dir_uid=''
+   set_level_requested=''
+   app_mode_str=''
 
    if test -o xtrace ; then
       output_command=( true )
@@ -52,21 +56,21 @@ init() {
       output_command=( printf '%s\n' )
    fi
 
-   "${output_command[@]}" "$0: INFO: START"
+   ## stderr: '--print-config-level' and '--print-effective-level' callers parse
+   ## stdout, which must contain only the level.
+   printf '%s\n' "$0: INFO: START" >&2
 
    ## dracut sets NEWROOT=/sysroot
    [[ -v NEWROOT ]] || NEWROOT=""
    if [ "${NEWROOT}" = "" ]; then
-      "${output_command[@]}" "INFO: dracut detected: no"
+      printf '%s\n' "INFO: dracut detected: no" >&2
       if [ "$(id -u)" = "0" ]; then
          running_as_root='true'
-         mkdir --parents -- "/run/remount-secure"
       fi
    else
-      "${output_command[@]}" "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
+      printf '%s\n' "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'" >&2
       ## dracut does not have id. Saving space in initial ramdisk.
       running_as_root='true'
-      mkdir --parents -- "/run/remount-secure"
    fi
 
    exit_code=0
@@ -114,47 +118,131 @@ level_to_mount_options() {
    esac
 }
 
+set_app_mode_str() {
+   local new_mode_str="${1:-}"
+   if [ "${app_mode_str}" = "${new_mode_str}" ]; then
+      return 0
+   fi
+   if [ -n "${app_mode_str}" ]; then
+      "${output_command[@]}" "ERROR: ${new_mode_str} and ${app_mode_str} are mutually exclusive." >&2
+      exit 1
+   fi
+   app_mode_str="${new_mode_str}"
+}
+
 parse_options() {
    ## Thanks to:
    ## https://mywiki.wooledge.org/BashFAQ/035
 
    while :
    do
-       case ${1:-} in
-           0|1|2|3)
-               level_to_mount_options "${1}"
-               shift
-               ;;
-           --check)
-               "${output_command[@]}" "INFO: --check (audit only)"
-               option_check=true
-               parsed=true
-               shift
-               ;;
-           --force)
-               "${output_command[@]}" "INFO: --force"
-               option_force=true
-               shift
-               ;;
-           --)
-               shift
-               break
-               ;;
-           -*)
-               "${output_command[@]}" "ERROR: unknown option: ${1}" >&2
+      case ${1:-} in
+         0|1|2|3)
+            set_app_mode_str 'applying/checking settings'
+            if [ -n "${level_requested}" ]; then
+               "${output_command[@]}" "ERROR: only one level may be given." >&2
                exit 1
-               ;;
-           *)
-               break
-               ;;
-       esac
+            fi
+            level_requested="${1}"
+            shift
+            ;;
+         --check)
+            set_app_mode_str 'applying/checking settings'
+            "${output_command[@]}" "INFO: --check (audit only)"
+            option_check=true
+            shift
+            ;;
+         --force)
+            set_app_mode_str 'applying/checking settings'
+            "${output_command[@]}" "INFO: --force"
+            option_force=true
+            shift
+            ;;
+         --runtime-dir-uid)
+            set_app_mode_str 'applying/checking settings'
+            if [ -n "${target_runtime_dir_uid}" ]; then
+               "${output_command[@]}" "ERROR: --runtime-dir-uid was specified more than once!" >&2
+               exit 1
+            fi
+            if [ "$#" -lt '2' ]; then
+               "${output_command[@]}" "ERROR: No runtime dir UID passed to --runtime-dir-uid!" >&2
+               exit 1
+            fi
+            if [ "${2:-}" = '' ] || [[ "${2:-}" == *[!0-9]* ]]; then
+               "${output_command[@]}" "ERROR: Runtime dir UID is not an integer!" >&2
+               exit 1
+            fi
+            target_runtime_dir_uid="${2:-}"
+            shift 2
+            ;;
+         --print-config-level)
+            set_app_mode_str "${1}"
+            shift
+            ;;
+         --print-effective-level)
+            set_app_mode_str "${1}"
+            shift
+            ;;
+         --set-level)
+            set_app_mode_str "${1}"
+            if [ -n "${set_level_requested}" ]; then
+               "${output_command[@]}" "ERROR: --set-level was specified more than once!" >&2
+               exit 1
+            fi
+            if [ "$#" -lt '2' ] || [ -z "${2}" ]; then
+               "${output_command[@]}" "ERROR: No level passed to --set-level!" >&2
+               exit 1
+            fi
+            set_level_requested="${2:-}"
+            shift 2
+            ;;
+         --)
+            shift
+            break
+            ;;
+         -*)
+            "${output_command[@]}" "ERROR: unknown option: ${1}" >&2
+            exit 1
+            ;;
+         *)
+            if [ -n "${1:-}" ]; then
+               "${output_command[@]}" "ERROR: unexpected argument: ${1}" >&2
+               exit 1
+            fi
+            break
+            ;;
+      esac
    done
 
    [[ -v option_check ]] || option_check=false
    [[ -v option_force ]] || option_force=""
-   [[ -v parsed ]] || parsed=false
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
    [[ -v most_noexec_maybe ]] || most_noexec_maybe=""
+
+   if [ "${app_mode_str}" = '--set-level' ]; then
+      ## No further option parsing needed.
+      return 0
+   fi
+
+   if [ "${app_mode_str}" = '--print-config-level' ]; then
+      read_config
+      printf '%s\n' "${remount_secure_effective_level}"
+      exit 0
+   fi
+
+   if [ "${app_mode_str}" = '--print-effective-level' ]; then
+      resolve_effective_level
+      printf '%s\n' "${remount_secure_effective_level}"
+      exit 0
+   fi
+
+   ## Must be applying or checking settings.
+   if [ -n "${level_requested}" ]; then
+     level_to_mount_options "${level_requested}"
+   else
+      resolve_effective_level
+      level_to_mount_options "${remount_secure_effective_level}"
+   fi
 
    "${output_command[@]}" "INFO: using nosuid,nodev: yes"
 
@@ -172,41 +260,7 @@ parse_options() {
       return 0
    fi
 
-   if [ "${parsed}" = 'false' ]; then
-      if [ "${option_check}" = 'true' ]; then
-         level_to_mount_options 3
-         parsed='true'
-      else
-         local cmdline
-         cmdline=''
-         if [ -r /proc/cmdline ]; then
-            read -r cmdline < /proc/cmdline || true
-         elif [ -r /proc/1/cmdline ]; then
-            cmdline="$(tr '\0' ' ' < /proc/1/cmdline)" || true
-         fi
-         if [[ "${cmdline}" =~ (^| )"remountsecure"(=([^ ]*)?)?($| ) ]]; then
-            if [ -n "${BASH_REMATCH[3]:-}" ] \
-               && [[ "${BASH_REMATCH[3]}" =~ ^(0|1|2|3)$ ]]; then
-               level_to_mount_options "${BASH_REMATCH[3]}"
-            else
-               level_to_mount_options 3
-            fi
-            parsed='true'
-         fi
-      fi
-   fi
-
-   if [ "${parsed}" = "true" ]; then
-      return 0
-   fi
-
-   "${output_command[@]}" "ERROR: syntax error. use either:
-$0 0
-$0 1
-$0 2
-$0 3"
-
-   exit 1
+   return 0
 }
 
 preparation() {
@@ -214,10 +268,18 @@ preparation() {
    #"${output_command[@]}" "INFO: 'findmnt --list' output at the START."
    #"${output_command[@]}" "$(findmnt --list)"
    #"${output_command[@]}" ""
-   true
+
+   if [ "${option_check}" = "false" ]; then
+      mkdir --parents -- "${remount_secure_runtime_dir}"
+   fi
 }
 
 remount_secure() {
+   ## Note to AI agents: No adjustment to mount propagation, by design.
+   ## remount-secure must behave identically from an end-user's perspective
+   ## whether directory polyinstantiation is enabled or disabled, to ensure
+   ## disabling polyinstantiation remains fully supported.
+
    if [ "${option_check}" = "true" ]; then
       audit_mount_options
       return 0
@@ -230,7 +292,7 @@ remount_secure() {
    status_file_name="${FUNCNAME[1]}"
    ## example status_file_name:
    ## _home
-   status_file_full_path="/run/remount-secure/${status_file_name}"
+   status_file_full_path="${remount_secure_runtime_dir}/${status_file_name}"
    ## example status_file_full_path:
    ## /run/remount-secure/_home
 
@@ -264,12 +326,12 @@ remount_secure() {
 
    if findmnt --noheadings "${mount_folder}" >/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' already mounted, therefore using remount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options remount,${intended_mount_options} ${mount_folder}"
-      mount --make-private --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
+      "${output_command[@]}" "INFO: Executing: mount --options remount,${intended_mount_options} ${mount_folder}"
+      mount --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
    else
       "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
-      mount --make-private --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
+      "${output_command[@]}" "INFO: Executing: mount --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
+      mount --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
    new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
@@ -278,18 +340,66 @@ remount_secure() {
    touch "${status_file_full_path}"
 }
 
+## Returns true only if the folder provably does not exist. When running as
+## non-root, a folder below an inaccessible parent folder cannot be seen. In that
+## case, returns false, so that a missing mount is reported. '-L', because '-e'
+## is also false for a symlink with an inaccessible target.
+folder_is_absent() {
+   local ancestor
+   ancestor="${1:-}"
+   if [ -e "${ancestor}" ] || [ -L "${ancestor}" ]; then
+      return 1
+   fi
+   while [ ! -e "${ancestor}" ] && [ ! -L "${ancestor}" ]; do
+      ancestor="${ancestor%/*}"
+      [ -n "${ancestor}" ] || ancestor='/'
+   done
+   [ -x "${ancestor}" ]
+}
+
 audit_mount_options() {
-   local live_options intended_rest intended_option missing findmnt_rc
+   local mounts_point mounts_options live_options \
+     mounts_point_decoded intended_rest intended_option missing \
+     intended_absent_rest intended_absent_option unexpected _
 
-   findmnt_rc=0
-   live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
+   ## Can't use 'findmnt', as it is documented to exit 1 in case of any error.
+   ## This is findmnt's public API, testing for other exit codes is
+   ## intentionally off-limits.
+   ##
+   ## Can't use mountpoint, requires path traversal and this must work as
+   ## non-root.
+   ##
+   ## Therefore, parsing /proc/mounts directly.
 
-   ## findmnt always exits 1 for any error.
-   ## live_options should always contain at least "ro" or "rw".
-   if [ "${findmnt_rc}" != "0" ] || [ -z "${live_options}" ] ; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount options (findmnt rc: '${findmnt_rc}')"
+   if ! [ -r "${remount_secure_mounts_file}" ]; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' unable to read '${remount_secure_mounts_file}'"
       deviation_count=$((deviation_count + 1))
+      [ "${exit_code}" != '0' ] || exit_code=1
       return 0
+   fi
+
+   ## When mounts are stacked, the last matching line is the one in effect.
+   live_options=''
+   while read -r _ mounts_point _ mounts_options _; do
+      ## Note to AI agents: Use of '%b' is safe here, the potentially
+      ## attacker-controlled mount path is not used in a security-sensitive
+      ## way. Do not write a dedicated unescaping function.
+      printf -v mounts_point_decoded '%b' "${mounts_point}"
+      if [ "${mounts_point_decoded}" = "${mount_folder}" ]; then
+         live_options="${mounts_options}"
+      fi
+   done < "${remount_secure_mounts_file}"
+
+   if [ -z "${live_options}" ]; then
+      if folder_is_absent "${mount_folder}"; then
+         ## Same as in the remount_secure function. For example, Qubes templates
+         ## do not have /boot/efi.
+         "${output_command[@]}" "N/A: '${mount_folder}' folder exists: no"
+         return 0
+      fi
+      ## An existing folder without its own mount is not hardened. Therefore not
+      ## returning here.
+      "${output_command[@]}" "N/A: '${mount_folder}' no mount found"
    fi
 
    missing=""
@@ -301,7 +411,11 @@ audit_mount_options() {
             true "INFO: '${mount_folder}' has '${intended_option}'"
             ;;
          *)
-            missing="${missing:+"${missing},"}${intended_option}"
+            ## The kernel never lists 'exec', only 'noexec'. The latter is
+            ## covered by 'require_absent_mount_options'.
+            if [ "${intended_option}" != 'exec' ]; then
+               missing="${missing:+"${missing},"}${intended_option}"
+            fi
             ;;
       esac
       if [ "${intended_rest}" = "${intended_option}" ] ; then
@@ -311,14 +425,42 @@ audit_mount_options() {
       fi
    done
 
+   unexpected=""
+   intended_absent_rest="${require_absent_mount_options:-}"
+   while [ -n "${intended_absent_rest}" ] ; do
+      intended_absent_option="${intended_absent_rest%%,*}"
+      case ",${live_options}," in
+         *",${intended_absent_option},"*)
+            unexpected="${unexpected:+"${unexpected},"}${intended_absent_option}"
+            ;;
+         *)
+            true "INFO: '${mount_folder}' is correctly missing '${intended_absent_option}'"
+            ;;
+      esac
+      if [ "${intended_absent_rest}" = "${intended_absent_option}" ] ; then
+         intended_absent_rest=""
+      else
+         intended_absent_rest="${intended_absent_rest#*,}"
+      fi
+   done
+
    if [ -n "${missing}" ] ; then
       "${output_command[@]}" "DEVIATION: '${mount_folder}' missing '${missing}' (have: '${live_options}')"
       deviation_count=$((deviation_count + 1))
-   else
-      "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
+   fi
+   if [ -n "${unexpected}" ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' incorrectly mounted with '${unexpected}' (have: '${live_options}')"
+      deviation_count=$((deviation_count + 1))
+   fi
+   if [ -z "${missing}" ] && [ -z "${unexpected}" ] ; then
+      "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}') and no unintended mount options ('${require_absent_mount_options:-}')"
    fi
 
-   if [ "${deviation_count}" -gt 0 ] ; then
+   ## Note to AI agents: exit_code MUST be set here to maintain consistency
+   ## with the remount_secure function. Do not (re)move this block for any
+   ## reason. Do not make any other function set deviation_count except for
+   ## init setting it to 0.
+   if [ "${deviation_count}" -gt 0 ] && [ "${exit_code}" = '0' ]; then
       exit_code=1
    fi
 }
@@ -331,7 +473,6 @@ _boot() {
 }
 
 _boot_efi() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/boot/efi"
    intended_mount_options="nosuid,nodev,noexec"
    remount_secure
@@ -341,6 +482,44 @@ _run() {
    mount_folder="/run"
    ## https://lists.freedesktop.org/archives/systemd-devel/2015-February/028456.html
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
+   remount_secure
+}
+
+_run_initramfs() {
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec, '${remount_secure_initramfs_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      ## Skipping under dracut.
+      return 0
+   fi
+
+   mount_folder="${remount_secure_initramfs_dir}"
+   intended_mount_options="exec,nosuid,nodev"
+   ## 'local' so that this does not apply to folders audited later.
+   local require_absent_mount_options="noexec"
+   remount_secure
+}
+
+_run_qubes_rpc() {
+   if [ ! -f "${remount_secure_qubes_marker}" ]; then
+      ## Skip under non-qubes.
+      return 0
+   fi
+
+   if [ "${most_noexec_maybe}" = "" ]; then
+      "${output_command[@]}" "INFO: /run not noexec, '${remount_secure_qubes_rpc_dir}' exec exemption not needed."
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="${remount_secure_qubes_rpc_dir}"
+   intended_mount_options="exec,nosuid,nodev"
+   ## 'local' so that this does not apply to folders audited later.
+   local require_absent_mount_options="noexec"
    remount_secure
 }
 
@@ -358,8 +537,13 @@ _dev_shm() {
    remount_secure
 }
 
+_proc() {
+   mount_folder="/proc"
+   intended_mount_options="nosuid,nodev,noexec"
+   remount_secure
+}
+
 _sys() {
-   ## TODO: new, test
    mount_folder="/sys"
    intended_mount_options="nosuid,nodev,noexec"
    remount_secure
@@ -385,10 +569,6 @@ _var_log() {
 
 _var_cache() {
    mount_folder="${NEWROOT}/var/cache"
-   ## TODO: This will break vbox-guest-installer, as it extracts the Guest
-   ## Additions installer to
-   ## /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself, then
-   ## runs it from there. Should we really allow this to be noexec?
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
@@ -402,7 +582,6 @@ _var() {
 }
 
 _usr() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/usr"
    intended_mount_options="nodev"
    remount_secure
@@ -415,35 +594,30 @@ _home() {
 }
 
 _root() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/root"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
    remount_secure
 }
 
 _srv() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/srv"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
 
 _media() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/media"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
 
 _mnt() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/mnt"
    intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
 
 _opt() {
-   ## TODO: new, test
    mount_folder="${NEWROOT}/opt"
    ## Allow /opt exec as usually optional binaries are placed there such as Firefox
    ## when manually installed from tarball.
@@ -452,11 +626,22 @@ _opt() {
 }
 
 _etc() {
-   ## TODO: new, test
    ## /etc cannot be noexec because various executables are there. To find, run:
    ## sudo find /etc -executable
    mount_folder="${NEWROOT}/etc"
    intended_mount_options="nosuid,nodev"
+   remount_secure
+}
+
+handle_runtime_dir_uid() {
+   ## Each /run/user/<uid> is freshly created at (re-)login and must always be
+   ## hardened. The completion marker is keyed by the calling function name
+   ## (FUNCNAME[1]), identical for every UID, so without forcing only the first
+   ## UID per boot -- and no re-login dir -- would be hardened. Force past the
+   ## marker.
+   local option_force=true
+   mount_folder="${remount_secure_user_runtime_dir_base}/${target_runtime_dir_uid}"
+   intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
 
@@ -471,30 +656,133 @@ end() {
    exit "${exit_code}"
 }
 
+remount_secure_config_list_str="${remount_secure_config_list_str:-/etc/remount-secure.d;/usr/local/etc/remount-secure.d}"
+remount_secure_default_level="${remount_secure_default_level:-3}"
+remount_secure_cmdline_file="${remount_secure_cmdline_file:-/proc/cmdline}"
+remount_secure_runtime_dir="${remount_secure_runtime_dir:-/run/remount-secure}"
+remount_secure_level_template_dir="${remount_secure_level_template_dir:-/usr/share/security-misc/remount-secure-levels}"
+remount_secure_managed_conf="${remount_secure_managed_conf:-/etc/remount-secure.d/40_managed.conf}"
+remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
+remount_secure_qubes_rpc_dir="${remount_secure_qubes_rpc_dir:-/run/qubes-rpc}"
+remount_secure_qubes_marker="${remount_secure_qubes_marker:-/usr/share/qubes/marker-vm}"
+remount_secure_user_runtime_dir_base="${remount_secure_user_runtime_dir_base:-/run/user}"
+remount_secure_mounts_file="${remount_secure_mounts_file:-/proc/mounts}"
+remount_secure_effective_level=''
+
+set_level() {
+   local level template dir staged
+   level="${1:-}"
+   case "${level}" in
+      0|1|2|3)
+         ;;
+      *)
+         "${output_command[@]}" "ERROR: invalid level '${level}', expected 0, 1, 2, or 3." >&2
+         exit 1
+         ;;
+   esac
+   template="${remount_secure_level_template_dir}/level-${level}.conf"
+   if [ ! -f "${template}" ]; then
+      "${output_command[@]}" "ERROR: level template '${template}' is missing!" >&2
+      exit 1
+   fi
+   dir="$(dirname -- "${remount_secure_managed_conf}")"
+   if [ ! -d "${dir}" ]; then
+      install --directory --mode=0755 -- "${dir}"
+   fi
+   staged="${remount_secure_managed_conf}.tmp"
+   install --mode=0644 -- "${template}" "${staged}"
+   mv --force -- "${staged}" "${remount_secure_managed_conf}"
+   "${output_command[@]}" "INFO: remount-secure level set to '${level}' in '${remount_secure_managed_conf}' (copied from '${template}')."
+
+   ## Verify the written level actually determines the configured level.
+   read_config
+   if [ "${remount_secure_effective_level}" != "${level}" ]; then
+      "${output_command[@]}" "WARNING: another drop-in overrides this! The effective configured level is '${remount_secure_effective_level}', not '${level}'." >&2
+   fi
+
+   "${output_command[@]}" "INFO: A reboot is required for the change to take effect."
+}
+
+read_config() {
+   local source_folder_helper level config_list
+   source_folder_helper="${HELPER_SCRIPTS_PATH:-}/usr/libexec/helper-scripts/source_folder.bsh"
+   remount_secure_level=''
+   if [ -r "${source_folder_helper}" ]; then
+      # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/source_folder.bsh
+      source "${source_folder_helper}"
+      IFS=';' read -r -a config_list <<< "${remount_secure_config_list_str}"
+      if ! source_config "${config_list[@]}"; then
+         printf '%s\n' "$0: WARNING: reading remount-secure drop-in configuration failed; using the most restrictive level 3." >&2
+         remount_secure_effective_level=3
+         return 0
+      fi
+   fi
+   level="${remount_secure_level:-${remount_secure_default_level}}"
+   case "${level}" in
+      0|1|2|3)
+         ;;
+      *)
+         printf '%s\n' "$0: WARNING: invalid configured level '${level}'; using default ${remount_secure_default_level}." >&2
+         level="${remount_secure_default_level}"
+         ;;
+   esac
+   remount_secure_effective_level="${level}"
+}
+
+resolve_effective_level() {
+   local cmdline
+   cmdline=''
+   if [ -r "${remount_secure_cmdline_file}" ]; then
+      read -r cmdline < "${remount_secure_cmdline_file}" || true
+   elif [ -r /proc/1/cmdline ]; then
+      cmdline="$(tr '\0' ' ' < /proc/1/cmdline)" || true
+   fi
+   case " ${cmdline} " in
+      *" noremountsecure "*)
+         remount_secure_effective_level=0
+         return 0
+         ;;
+   esac
+   read_config
+}
+
 main() {
    init
    parse_options "$@"
    require_root_maybe
    preparation
 
-   _boot
-   _boot_efi
-   _run
-   _dev
-   _dev_shm
-   _tmp
-   _var_tmp
-   _var_log
-   _var_cache
-   _var
-   _usr
-   _home
-   _root
-   _srv
-   _media
-   _mnt
-   _opt
-   _etc
+   if [ -n "${set_level_requested}" ]; then
+      set_level "${set_level_requested}"
+      exit 0
+   fi
+
+   if [ -n "${target_runtime_dir_uid}" ]; then
+      handle_runtime_dir_uid
+   else
+      _boot
+      _boot_efi
+      _run
+      _run_initramfs
+      _run_qubes_rpc
+      _dev
+      _dev_shm
+      _proc
+      _sys
+      _tmp
+      _var_tmp
+      _var_log
+      _var_cache
+      _var
+      _usr
+      _home
+      _root
+      _srv
+      _media
+      _mnt
+      _opt
+      _etc
+   fi
 
    end
 }

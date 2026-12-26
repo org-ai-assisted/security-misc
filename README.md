@@ -606,12 +606,9 @@ See:
 ## Restrictive mount options
 
 A systemd service is triggered on boot to remount all sensitive partitions and
-directories with significantly more secure hardened mount options. Since this
-would require manual tuning for a given specific system, we handle it by
-creating a very solid configuration file for that very system on package
-installation.
-
-Not enabled by default yet. In development. Help welcome.
+directories with significantly more secure hardened mount options. By default,
+this remounts directories with `nosuid`, `nodev`, and `noexec` options wherever
+possible.
 
 - https://www.kicksecure.com/wiki/Dev/remount-secure
 - https://github.com/Kicksecure/security-misc/issues/157
@@ -767,7 +764,7 @@ interfering with other account's temporary files and shared memory. All
 sessions for the same user see the same versions of these directories.
 
 - `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
-  `/run/pam-namespace`. These dirs have hardened mount options set to make it
+  `/run/pam_namespace`. These dirs have hardened mount options set to make it
   more difficult to bypass write-xor-execute hardening.
 - `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
   which persists across reboots.
@@ -775,10 +772,11 @@ sessions for the same user see the same versions of these directories.
 See:
 
 - `/usr/share/pam-configs/namespace-security-misc`
+- `/usr/share/pam-configs/runtime-dir-noexec-security-misc`
 - `/etc/security/namespace.d/30_security-misc.conf`
 - `/usr/libexec/security-misc/pam-namespace-init`
 - `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`
-- `/usr/lib/systemd/system/run-pam-namespace.mount`
+- `/usr/lib/systemd/system/run-pam_namespace.mount`
 - https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
 
 ### SUID / SGID removal and permission hardening
@@ -839,7 +837,7 @@ See:
 - Forcibly powers off the system if a user-configurable "panic key sequence"
   is pressed (Ctrl+Alt+End by default).
 - Forcibly powers off the system if
-  `sudo /run/emerg-shutdown --instant-shutdown` is called.
+  `sudo /usr/bin/emerg-shutdown --instant-shutdown` is called.
 - Optional - Forcibly powers off the system if shutdown gets stuck for longer
   than a user-configurable number of seconds (30 by default). Requires tuning
   by the user to function properly, see notes in
@@ -847,11 +845,9 @@ See:
 
 A dracut module bundles the emergency shutdown binary, its systemd service,
 and configuration files into the initramfs so the panic key sequence is
-available even during early boot. A udev rule restarts the service whenever
-a keyboard is added or removed. See:
+available even during early boot. See:
 
 - `/usr/lib/dracut/modules.d/99emerg-shutdown/module-setup.sh`
-- `/usr/lib/udev/rules.d/95-emerg-shutdown.rules`
 
 ## File Manager D-Bus shim
 
@@ -1011,7 +1007,7 @@ These can be opted-in by the user:
   See [permission-hardener.service](https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener#permission-hardener.service).
 
 - `remount-secure.service` - Remounts filesystems with hardened options.
-  In development. See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
+  See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
 
 - `proc-hidepid.service` - Mounts `/proc` with `hidepid=2`.
   See [hidepid](https://www.kicksecure.com/wiki/Security-misc#hidepid).

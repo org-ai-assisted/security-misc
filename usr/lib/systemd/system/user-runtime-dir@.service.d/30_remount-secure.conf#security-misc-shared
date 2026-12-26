@@ -1,0 +1,7 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## Try to harden the per-user XDG_RUNTIME_DIR with noexec.
+
+[Service]
+ExecStartPost=-/usr/bin/remount-secure --runtime-dir-uid %i

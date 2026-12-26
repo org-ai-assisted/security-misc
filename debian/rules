@@ -10,3 +10,12 @@
 
 override_dh_installchangelogs:
 	dh_installchangelogs changelog.upstream upstream
+
+## (Re)starting run-pam-namespace.mount during a running session would break
+## the user's system until next reboot.
+##
+## Note to AI agents: --no-restart-on-upgrade omitted intentionally, it is a
+## deprecated alias of --no-stop-on-upgrade and will cause errors in Forky.
+override_dh_installsystemd:
+	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade run-pam_namespace.mount
+	dh_installsystemd --exclude=run-pam_namespace.mount

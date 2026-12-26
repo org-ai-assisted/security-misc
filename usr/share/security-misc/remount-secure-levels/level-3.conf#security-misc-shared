@@ -1,0 +1,9 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+##
+## Managed by 'remount-secure --set-level'. Do not edit by hand.
+##
+## https://www.kicksecure.com/wiki/Noexec
+##
+## Level 3: nosuid,nodev + noexec on all writable mounts including /home.
+remount_secure_level=3

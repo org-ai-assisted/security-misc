@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+ * Copyright (C) 2025 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
  * See the file COPYING for copying conditions.
  */
 
@@ -44,11 +44,10 @@
  * - We use memlockd to lock systemd and all libraries it depends on into
  *   memory. It can hold its own pretty well in the event of a segfault, but
  *   if its crash handler ends up re-segfaulting, that could get ugly.
- * - We compile the utility at boot time, statically link it against all of
- *   its dependencies (really only one, glibc), and load it into /run. This
- *   allows for decent architecture independence while removing any dependency
- *   on anything that isn't in RAM, thus (hopefully!) making the process
- *   crash-immune.
+ * - We statically link the utility against against all of its dependencies
+ *   (currently only glibc). At startup it uses mlockall to lock itself into
+ *   memory. This removes any dependency on anything that isn't in RAM, thus
+ *   (hopefully!) making the process crash-immune.
  * - Because we're static-linking against glibc, we cannot call anything
  *   defined in stdio.h. This is because glibc uses dlopen() to load iconv
  *   modules, which are used internally by glibc for locale support. Things
@@ -86,37 +85,64 @@
 #include <stdbool.h>
 #include <poll.h>
 #include <linux/input.h>
+#include <sys/inotify.h>
 #include <linux/vt.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <signal.h>
 #include <errno.h>
 #include <limits.h>
 #include <assert.h>
+#include <sys/mman.h>
 
 //#define fd_stdin 0
 //#define fd_stdout 1
 #define fd_stderr 2
-
-#define max_inputs 255
-/* "/dev/input/event" (16) + up to 3 digits + NUL = 20. */
-#define input_path_size 20
-#define key_flags_len 12
 
 #define hw_monitor_val 1
 #define fifo_monitor_val 2
 
 #define max_sig_num 31
 
-int console_fd = -1;
+static int console_fd = -1;
+
+static size_t panic_keygroup_list_len = 0;
+static uint32_t **panic_key_list = NULL;
+static char **panic_keygroup_str_list = NULL;
+
+static size_t event_fd_list_len = 0;
+static int *event_fd_list = NULL;
+static char **event_path_list = NULL;
+static uint64_t **event_key_state_list = NULL;
+static bool *event_ignoring_dropped_list = NULL;
+
+static int netlink_socket_fd = -1;
+static int inotify_fd = -1;
+
+static struct pollfd *pollfd_list = NULL;
+static size_t pollfd_list_len = 0;
+static size_t netlink_socket_fd_poll_idx = 0;
+static size_t inotify_fd_poll_idx = 0;
+
+static bool debug_mode = false;
+
+/*
+ * Can't use variables for this efficiently as globals can't refer to other
+ * globals during initialization.
+ */
+#define KEY_FLAGS_LEN ((KEY_MAX / (sizeof(uint64_t) * CHAR_BIT)) + 1)
+#define KEY_FLAGS_BYTE_LEN (KEY_FLAGS_LEN * sizeof(uint64_t))
+#define KEY_FLAGS_BIT_LEN (KEY_FLAGS_BYTE_LEN * CHAR_BIT)
 
 /* Adapted from kloak/src/keycodes.c */
 struct name_value {
     const char *name;
     const uint32_t value;
 };
+/* TODO: Consider using a template here like kloak uses. */
 static struct name_value key_table[] = {
         {"KEY_ESC", KEY_ESC},
         {"KEY_1", KEY_1},
@@ -261,7 +287,7 @@ static struct name_value key_table[] = {
         {"KEY_UNKNOWN", KEY_UNKNOWN},
         {NULL, 0}
 };
-uint32_t lookup_keycode(const char *name) {
+static uint32_t lookup_keycode(const char *name) {
   struct name_value *p;
   for (p = key_table; p->name != NULL; ++p) {
     if (strcmp(p->name, name) == 0) {
@@ -271,12 +297,25 @@ uint32_t lookup_keycode(const char *name) {
   return 0;
 }
 
-/* Adapted from systemd/src/login/logind-button.c */
-bool bitset_get(const uint64_t *bits, uint32_t i) {
-  return (bits[i / 64] >> (i % 64)) & 1UL;
+/*
+ * Returns true if the bit at the given index of bits is set.
+ * Adapted from systemd/src/login/logind-button.c.
+ */
+static inline bool bitset_get(const uint64_t *bits, uint32_t i) {
+  return (bits[i / 64] >> (i % 64)) & UINT64_C(1);
 }
 
-void print(int fd, const char *str) {
+/* Sets the bit in bits at i to the given value. */
+static inline void bitset_set(uint64_t *bits, uint32_t i, bool value) {
+  if (value) {
+    bits[i / 64] |= (UINT64_C(1) << (i % 64));
+  } else {
+    bits[i / 64] &= ~(UINT64_C(1) << (i % 64));
+  }
+}
+
+/* Writes the provided string to the specified fd. */
+static void print(int fd, const char *str) {
   size_t len = strlen(str);
   while (len > 0) {
     ssize_t write_len = write(fd, str, len);
@@ -289,7 +328,8 @@ void print(int fd, const char *str) {
   }
 }
 
-void print_usage(void) {
+/* Prints usage information to stderr. */
+static void print_usage(void) {
   print(fd_stderr, "Usage:\n");
   print(fd_stderr, "  emerg-shutdown [OPTIONS...]\n");
   print(fd_stderr, "Options:\n");
@@ -324,7 +364,8 @@ void print_usage(void) {
   print(fd_stderr, "configure the emerg-shutdown service.\n");
 }
 
-void *safe_calloc(size_t nmemb, size_t size) {
+/* Allocates a block of memory, aborting the program on failure. */
+static void *safe_calloc(size_t nmemb, size_t size) {
   void *ret_buf = calloc(nmemb, size);
   if (ret_buf == NULL) {
     print(fd_stderr, "Out of memory!\n");
@@ -333,7 +374,11 @@ void *safe_calloc(size_t nmemb, size_t size) {
   return ret_buf;
 }
 
-void *safe_reallocarray(void *ptr, size_t nmemb, size_t size) {
+/*
+ * Adjusts the size of an allocated block of memory, aborting the program on
+ * failure.
+ */
+static void *safe_reallocarray(void *ptr, size_t nmemb, size_t size) {
   void *ret_buf = reallocarray(ptr, nmemb, size);
   if (ret_buf == NULL) {
     print(fd_stderr, "Out of memory!\n");
@@ -342,8 +387,27 @@ void *safe_reallocarray(void *ptr, size_t nmemb, size_t size) {
   return ret_buf;
 }
 
-/* Inspired by https://www.strudel.org.uk/itoa/ */
-char *int_to_str(uint32_t val) {
+/*
+ * Concatenates suffix to orig_str and writes the result into dst. Returns
+ * true on success, false if dst is not large enough.
+ */
+static bool str_concat_into_new(char *dst, size_t dst_size,
+  const char *orig_str, const char *suffix) {
+  size_t orig_str_len = strlen(orig_str);
+  size_t suffix_len = strlen(suffix);
+  if (orig_str_len + suffix_len + 1 > dst_size) {
+    return false;
+  }
+  memcpy(dst, orig_str, orig_str_len);
+  memcpy(dst + orig_str_len, suffix, suffix_len + 1);
+  return true;
+}
+
+/*
+ * Allocates and returns a string containing the decimal representation of val.
+ * Inspired by https://www.strudel.org.uk/itoa/
+ */
+static char *int_to_str(uint32_t val) {
   static char buf[11];
   int8_t i;
   char *rslt = NULL;
@@ -365,7 +429,12 @@ char *int_to_str(uint32_t val) {
   return rslt;
 }
 
-void load_list(const char *arg, size_t *result_list_len_ref, char ***result_list_ref, const char *sep, bool parse_opt) {
+/*
+ * Splits an argument value into tokens, storing the results into the vars
+ * pointed to by result_list_len_ref and result_list_ref.
+ */
+static void load_list(const char *arg, size_t *result_list_len_ref,
+  char ***result_list_ref, const char *sep, bool parse_opt) {
   char **result_list = NULL;
   size_t result_list_len = 0;
   size_t arg_copy_len = strlen(arg) + 1;
@@ -390,10 +459,13 @@ void load_list(const char *arg, size_t *result_list_len_ref, char ***result_list
   }
 
   do {
+    size_t arg_part_len = strlen(arg_part) + 1;
+
     result_list_len++;
-    result_list = safe_reallocarray(result_list, result_list_len, sizeof(char *));
-    result_list[result_list_len - 1] = safe_calloc(1, strlen(arg_part) + 1);
-    strcpy(result_list[result_list_len - 1], arg_part);
+    result_list = safe_reallocarray(result_list, result_list_len,
+      sizeof(char *));
+    result_list[result_list_len - 1] = safe_calloc(1, arg_part_len);
+    memcpy(result_list[result_list_len - 1], arg_part, arg_part_len);
   } while ((arg_part = strtok(NULL, sep)) != NULL);
 
   *result_list_len_ref = result_list_len;
@@ -401,7 +473,8 @@ void load_list(const char *arg, size_t *result_list_len_ref, char ***result_list
   free(arg_copy);
 }
 
-void kill_system(void) {
+/* Forcibly powers off the system. */
+static void kill_system(void) {
   /*
    * It isn't safe to simply call the reboot syscall here - there is a
    * graphics driver bug in the i915 driver on Bookworm that will throw a
@@ -487,8 +560,8 @@ trykill:
   exit(0);
 }
 
-/* Ignore all signals, except SIGSEGV and (optionally) SIGTERM. */
-void ignore_signals(bool also_sigterm) {
+/* Ignores all signals, except SIGSEGV and (optionally) SIGTERM. */
+static void ignore_signals(bool also_sigterm) {
   struct sigaction sigact_swallow = { 0 };
   int sig_idx = 0;
 
@@ -520,38 +593,289 @@ void ignore_signals(bool also_sigterm) {
   }
 }
 
-/* Monitor for device removal and emergency shutdown key combos. */
-void hw_monitor(int argc, char **argv) {
+/*
+ * Gets info about what keys are currently held down on the input device
+ * associated with fd, and places the result in key_state.
+ */
+static void reseed_key_state(int fd, uint64_t *key_state) {
+  if (ioctl(fd, EVIOCGKEY(KEY_FLAGS_BYTE_LEN), key_state) < 0) {
+    memset(key_state, 0, KEY_FLAGS_BYTE_LEN);
+  }
+}
+
+/* Adjusts the length of all event fd related buffers to event_fd_list_len. */
+static void sync_event_fd_alloc(void) {
+  if (event_fd_list_len == 0) {
+    /*
+     * Nested arrays in event_path_list and event_key_state_list will have
+     * already been freed at this point.
+     */
+    free(event_fd_list);
+    event_fd_list = NULL;
+    free(event_path_list);
+    event_path_list = NULL;
+    free(event_key_state_list);
+    event_key_state_list = NULL;
+    free(event_ignoring_dropped_list);
+    event_ignoring_dropped_list = NULL;
+  } else {
+    event_fd_list = safe_reallocarray(event_fd_list, event_fd_list_len,
+      sizeof(int));
+    event_path_list = safe_reallocarray(event_path_list, event_fd_list_len,
+      sizeof(char *));
+    event_key_state_list = safe_reallocarray(event_key_state_list,
+      event_fd_list_len, sizeof(uint64_t *));
+    event_ignoring_dropped_list = safe_reallocarray(
+      event_ignoring_dropped_list, event_fd_list_len, sizeof(uint64_t *));
+  }
+}
+
+/*
+ * Begins tracking an input device to detect a panic key combo press, if the
+ * device is not already registered and supports at least one key of every key
+ * group in panic_key_list. Returns 1 if the device was registered, 0 if not,
+ * -1 if querying a device's supported keys failed.
+ */
+static int register_input_device_maybe(const char *input_path) {
+  int tmp_fd = 0;
+  uint64_t key_flags[KEY_FLAGS_LEN];
+  size_t pkl_idx = 0;
+  size_t kg_idx = 0;
+  size_t efl_idx = 0;
+  char *path_copy = NULL;
+  uint64_t *new_key_state = NULL;
+
+  /* Refuse to register an already registered device. */
+  for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
+    if (event_path_list[efl_idx] != NULL
+      && strcmp(event_path_list[efl_idx], input_path) == 0) {
+      return 0;
+    }
+  }
+
+  tmp_fd = open(input_path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+  if (tmp_fd < 0) {
+    return 0;
+  }
+
+  if (debug_mode) {
+    print(fd_stderr, "DEBUG: Found evdev device '");
+    print(fd_stderr, input_path);
+    print(fd_stderr, "'\n");
+  }
+
+  if (ioctl(tmp_fd, EVIOCGBIT(EV_SYN, sizeof(key_flags)), key_flags) < 0) {
+    print(fd_stderr, "Failed to query properties of input device '");
+    print(fd_stderr, input_path);
+    print(fd_stderr, "'!\n");
+    close(tmp_fd);
+    return -1;
+  }
+
+  if (!bitset_get(key_flags, EV_KEY)) {
+    if (debug_mode) {
+      print(fd_stderr, "DEBUG: Device '");
+      print(fd_stderr, input_path);
+      print(fd_stderr, "' is not a keyboard, ignoring\n");
+    }
+    close(tmp_fd);
+    return 0;
+  }
+
+  if (ioctl(tmp_fd, EVIOCGBIT(EV_KEY, sizeof(key_flags)), key_flags) < 0) {
+    print(fd_stderr, "Failed to query keys available on input device '");
+    print(fd_stderr, input_path);
+    print(fd_stderr, "'!\n");
+    close(tmp_fd);
+    return -1;
+  }
+
+  for (pkl_idx = 0; pkl_idx < panic_keygroup_list_len; pkl_idx++) {
+    bool group_supported = false;
+    for (kg_idx = 0; panic_key_list[pkl_idx][kg_idx] != 0; kg_idx++) {
+      if (bitset_get(key_flags, panic_key_list[pkl_idx][kg_idx])) {
+        group_supported = true;
+        break;
+      }
+    }
+    if (!group_supported) {
+      if (debug_mode) {
+        print(fd_stderr, "DEBUG: Device '");
+        print(fd_stderr, input_path);
+        print(fd_stderr, "' does not support any keys in panic key group '");
+        print(fd_stderr, panic_keygroup_str_list[pkl_idx]);
+        print(fd_stderr, "', ignoring\n");
+      }
+      close(tmp_fd);
+      return 0;
+    }
+  }
+
+  if (debug_mode) {
+    print(fd_stderr, "DEBUG: Device '");
+    print(fd_stderr, input_path);
+    print(fd_stderr, "' supports all panic key groups, registering\n");
+  }
+
+  path_copy = safe_calloc(1, strlen(input_path) + 1);
+  memcpy(path_copy, input_path, strlen(input_path) + 1);
+
+  new_key_state = safe_calloc(KEY_FLAGS_LEN, sizeof(uint64_t));
+  reseed_key_state(tmp_fd, new_key_state);
+
+  event_fd_list_len++;
+  sync_event_fd_alloc();
+  event_fd_list[event_fd_list_len - 1] = tmp_fd;
+  event_path_list[event_fd_list_len - 1] = path_copy;
+  event_key_state_list[event_fd_list_len - 1] = new_key_state;
+  event_ignoring_dropped_list[event_fd_list_len - 1] = false;
+  return 1;
+}
+
+/*
+ * Finds and attempts to register all input devices listed under /dev/input.
+ * This intentionally does not unregister absent devices, as removed devices
+ * are removed automatically.
+ */
+static void enumerate_input_devices(bool die_on_query_error) {
+  DIR *input_dir = opendir("/dev/input");
+  struct dirent *dir_entry = NULL;
+  char *path_buf = NULL;
+  size_t path_buf_len = 0;
+
+  if (input_dir == NULL) {
+    print(fd_stderr,
+      "Could not open /dev/input directory, the panic key combo probably will not work!");
+    return;
+  }
+
+  errno = 0;
+  while ((dir_entry = readdir(input_dir)) != NULL) {
+    int register_result = 0;
+    if (strncmp(dir_entry->d_name, "event", strlen("event")) != 0) {
+      continue;
+    }
+    /* 12 == strlen("/dev/input/") + 1 for trailing NUL. */
+    path_buf_len = strlen(dir_entry->d_name) + 12;
+    path_buf = safe_calloc(1, path_buf_len);
+    if (!str_concat_into_new(path_buf, path_buf_len, "/dev/input/",
+      dir_entry->d_name)) {
+      continue;
+    }
+    register_result = register_input_device_maybe(path_buf);
+    if (register_result == -1 && die_on_query_error) {
+      exit(1);
+    }
+    free(path_buf);
+    path_buf = NULL;
+    path_buf_len = 0;
+    errno = 0;
+  }
+
+  if (errno != 0) {
+    print(fd_stderr, "Error reading from /dev/input directory!");
+    return;
+  }
+
+  closedir(input_dir);
+}
+
+/* Returns true if the panic key combo has been pressed. */
+static bool panic_combo_satisfied(void) {
+  size_t efl_idx = 0;
+  size_t pkl_idx = 0;
+  size_t kg_idx = 0;
+
+  if (panic_keygroup_list_len == 0) {
+    return false;
+  }
+
+  for (pkl_idx = 0; pkl_idx < panic_keygroup_list_len; pkl_idx++) {
+    bool keygroup_hit = false;
+    for (kg_idx = 0; panic_key_list[pkl_idx][kg_idx] != 0; kg_idx++) {
+      for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
+        /*
+         * An event fd might be -1'd if a device was removed but the removal
+         * was not yet fully processed.
+         */
+        if (event_fd_list[efl_idx] < 0) {
+          continue;
+        }
+        if (bitset_get(event_key_state_list[efl_idx],
+          panic_key_list[pkl_idx][kg_idx])) {
+          keygroup_hit = true;
+          break;
+        }
+      }
+      if (keygroup_hit) {
+        break;
+      }
+    }
+
+    if (!keygroup_hit) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/* Checks if the panic key combo has been pressed, kills the system if so. */
+static void check_panic_combo(void) {
+  if (!panic_combo_satisfied()) {
+    return;
+  }
+
+  if (debug_mode) {
+    print(fd_stderr, "DEBUG: Would kill system because of panic key combo!\n");
+    exit(0);
+  }
+  kill_system();
+}
+
+/*
+ * (Re)initializes pollfd_list as appropriate for the currently open input
+ * devices.
+ */
+static void rebuild_pollfd_list(void) {
+  size_t idx = 0;
+  pollfd_list_len = event_fd_list_len + 2;
+  netlink_socket_fd_poll_idx = event_fd_list_len;
+  inotify_fd_poll_idx = event_fd_list_len + 1;
+  pollfd_list = safe_reallocarray(pollfd_list, pollfd_list_len,
+    sizeof(struct pollfd));
+  for (idx = 0; idx < event_fd_list_len; idx++) {
+    pollfd_list[idx].fd = event_fd_list[idx];
+    pollfd_list[idx].events = POLLIN;
+    pollfd_list[idx].revents = 0;
+  }
+  pollfd_list[netlink_socket_fd_poll_idx].fd = netlink_socket_fd;
+  pollfd_list[netlink_socket_fd_poll_idx].events = POLLIN;
+  pollfd_list[netlink_socket_fd_poll_idx].revents = 0;
+  pollfd_list[inotify_fd_poll_idx].fd = inotify_fd;
+  pollfd_list[inotify_fd_poll_idx].events = POLLIN;
+  pollfd_list[inotify_fd_poll_idx].revents = 0;
+}
+
+/* Monitors for device removal and emergency shutdown key combos. */
+static void hw_monitor(int argc, char **argv) {
   /* Working variables */
   size_t target_dev_list_len = 0;
   char **target_dev_name_raw_list = NULL;
-  size_t panic_key_list_len = 0;
-  char **panic_key_str_list = NULL;
   char **target_dev_list = NULL;
-  uint32_t **panic_key_list = NULL;
-  bool *panic_key_active_list = NULL;
-  size_t event_fd_list_len = 0;
-  int *event_fd_list = NULL;
-  char input_path_buf[input_path_size];
-  struct pollfd *pollfd_list = NULL;
   struct input_event ie_buf[64];
+  int ret = 0;
   bool paranoid_mode = false;
-  bool debug_mode = false;
+  struct sockaddr_nl netlink_sockaddr = { 0 };
 
   /* Index variables */
   int arg_idx = 0;
   size_t tdl_idx = 0;
   size_t tdp_char_idx = 0;
   size_t pkl_idx = 0;
-  uint32_t input_idx = 0;
   size_t efl_idx = 0;
   int ie_idx = 0;
   size_t kg_idx = 0;
-
-  /* Socket management */
-  struct sockaddr_nl sa = { 0 };
-  int ns = 0;
-  int ret = 0;
 
   for (arg_idx = 1; arg_idx < argc; arg_idx++) {
     if (strncmp(argv[arg_idx], "--devices=", strlen("--devices=")) == 0) {
@@ -560,18 +884,20 @@ void hw_monitor(int argc, char **argv) {
         print_usage();
         exit(1);
       }
-      load_list(argv[arg_idx], &target_dev_list_len, &target_dev_name_raw_list, ",", true);
+      load_list(argv[arg_idx], &target_dev_list_len, &target_dev_name_raw_list,
+        ",", true);
     } else if (strcmp(argv[arg_idx], "--paranoid") == 0) {
       paranoid_mode = true;
     } else if (strcmp(argv[arg_idx], "--debug") == 0) {
       debug_mode = true;
     } else if (strncmp(argv[arg_idx], "--keys=", strlen("--keys=")) == 0) {
-      if (panic_key_str_list != NULL) {
+      if (panic_keygroup_str_list != NULL) {
         print(fd_stderr, "--keys cannot be passed more than once!\n");
         print_usage();
         exit(1);
       }
-      load_list(argv[arg_idx], &panic_key_list_len, &panic_key_str_list, ",", true);
+      load_list(argv[arg_idx], &panic_keygroup_list_len,
+        &panic_keygroup_str_list, ",", true);
     } else {
       print(fd_stderr, "Unrecognized argument '");
       print(fd_stderr, argv[arg_idx]);
@@ -613,17 +939,17 @@ void hw_monitor(int argc, char **argv) {
     } else {
       print(fd_stderr, "False\n");
     }
-    num_keys_str = int_to_str((uint32_t)(panic_key_list_len));
+    num_keys_str = int_to_str((uint32_t)(panic_keygroup_list_len));
     print(fd_stderr, "DEBUG:   Number of panic keys groups: ");
     print(fd_stderr, num_keys_str);
     print(fd_stderr, "\n");
     free(num_keys_str);
-    for (uint32_t i = 0; i < panic_key_list_len; i++) {
+    for (uint32_t i = 0; i < panic_keygroup_list_len; i++) {
       char *i_str = int_to_str(i + 1);
       print(fd_stderr, "DEBUG:   Key group ");
       print(fd_stderr, i_str);
       print(fd_stderr, ": '");
-      print(fd_stderr, panic_key_str_list[i]);
+      print(fd_stderr, panic_keygroup_str_list[i]);
       print(fd_stderr, "'\n");
       free(i_str);
     }
@@ -636,8 +962,7 @@ void hw_monitor(int argc, char **argv) {
   }
 
   target_dev_list = safe_calloc(target_dev_list_len, sizeof(char *));
-  panic_key_list = safe_calloc(panic_key_list_len, sizeof(uint32_t *));
-  panic_key_active_list = safe_calloc(panic_key_list_len, sizeof(bool));
+  panic_key_list = safe_calloc(panic_keygroup_list_len, sizeof(uint32_t *));
 
   for (tdl_idx = 0; tdl_idx < target_dev_list_len; tdl_idx++) {
     char *target_dev_path = target_dev_name_raw_list[tdl_idx];
@@ -667,7 +992,8 @@ void hw_monitor(int argc, char **argv) {
       exit(1);
     }
 
-    for (tdp_char_idx = 0; tdp_char_idx < strlen(target_dev_path); tdp_char_idx++) {
+    for (tdp_char_idx = 0; tdp_char_idx < strlen(target_dev_path);
+      tdp_char_idx++) {
       if (target_dev_path[tdp_char_idx] == '/') {
         device_path_slash_count++;
       }
@@ -704,16 +1030,18 @@ void hw_monitor(int argc, char **argv) {
       free(tdl_idx_str);
     }
     target_dev_list[tdl_idx] = calloc(1, strlen(target_dev_name) + 1);
-    memcpy(target_dev_list[tdl_idx], target_dev_name, strlen(target_dev_name) + 1);
+    memcpy(target_dev_list[tdl_idx], target_dev_name,
+      strlen(target_dev_name) + 1);
     free(target_dev_parse);
   }
 
-  for (pkl_idx = 0; pkl_idx < panic_key_list_len; pkl_idx++) {
+  for (pkl_idx = 0; pkl_idx < panic_keygroup_list_len; pkl_idx++) {
     size_t keygroup_str_list_len = 0;
     char **keygroup_str_list = NULL;
     uint32_t *pkl_element = NULL;
 
-    load_list(panic_key_str_list[pkl_idx], &keygroup_str_list_len, &keygroup_str_list, "|", false);
+    load_list(panic_keygroup_str_list[pkl_idx], &keygroup_str_list_len,
+      &keygroup_str_list, "|", false);
     pkl_element = safe_calloc(keygroup_str_list_len + 1, sizeof(uint32_t));
 
     pkl_element[keygroup_str_list_len] = 0;
@@ -752,16 +1080,17 @@ void hw_monitor(int argc, char **argv) {
   }
 
   /* Device event listener setup */
-  sa.nl_family = AF_NETLINK;
-  sa.nl_pad = 0;
-  sa.nl_pid = (uint32_t)getpid();
-  sa.nl_groups = NETLINK_KOBJECT_UEVENT;
-  ns = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
-  if (ns < 0) {
+  netlink_sockaddr.nl_family = AF_NETLINK;
+  netlink_sockaddr.nl_pad = 0;
+  netlink_sockaddr.nl_pid = (uint32_t)getpid();
+  netlink_sockaddr.nl_groups = NETLINK_KOBJECT_UEVENT;
+  netlink_socket_fd = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
+  if (netlink_socket_fd < 0) {
     print(fd_stderr, "Failed to create netlink socket!\n");
     exit(1);
   }
-  ret = bind(ns, (struct sockaddr *) &sa, sizeof(sa));
+  ret = bind(netlink_socket_fd, (struct sockaddr *) &netlink_sockaddr,
+    sizeof(netlink_sockaddr));
   if (ret < 0) {
     print(fd_stderr, "Failed to bind netlink socket!\n");
     exit(1);
@@ -770,204 +1099,149 @@ void hw_monitor(int argc, char **argv) {
     print(fd_stderr, "DEBUG: Connected to kernel uevent netlink socket\n");
   }
 
-  /* Keyboard event listener setup
-   * Heavily inspired by systemd/src/login/logind-button.c and
-   * kloak/src/main.c */
-  for (input_idx = 0; input_idx <= max_inputs; input_idx++) {
-    int tmp_fd = 0;
-    uint64_t key_flags[key_flags_len];
-    bool supports_panic = true;
-    char *loop_str = NULL;
-
-    strcpy(input_path_buf, "/dev/input/event");
-    loop_str = int_to_str(input_idx);
-    strcat(input_path_buf, loop_str);
-    free(loop_str);
-
-    tmp_fd = open(input_path_buf, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
-    if (tmp_fd < 0) {
-      continue;
-    }
-
-    if (debug_mode) {
-      print(fd_stderr, "DEBUG: Found evdev device '");
-      print(fd_stderr, input_path_buf);
-      print(fd_stderr, "'\n");
-    }
-
-    if (ioctl(tmp_fd, EVIOCGBIT(EV_SYN, sizeof(key_flags)), key_flags) < 0) {
-      print(fd_stderr, "Failed to query properties of input device '");
-      print(fd_stderr, input_path_buf);
-      print(fd_stderr, "'!\n");
-      exit(1);
-    }
-
-    if (!bitset_get(key_flags, EV_KEY)) {
-      if (debug_mode) {
-        print(fd_stderr, "DEBUG: Device '");
-        print(fd_stderr, input_path_buf);
-        print(fd_stderr, "' is not a keyboard, ignoring\n");
-      }
-      close(tmp_fd);
-      continue;
-    }
-
-    if (ioctl(tmp_fd, EVIOCGBIT(EV_KEY, sizeof(key_flags)), key_flags) < 0) {
-      print(fd_stderr, "Failed to query keys available on input device '");
-      print(fd_stderr, input_path_buf);
-      print(fd_stderr, "'!\n");
-      exit(1);
-    }
-
-    for (pkl_idx = 0; pkl_idx < panic_key_list_len; pkl_idx++) {
-      bool group_supported = false;
-      for (kg_idx = 0; panic_key_list[pkl_idx][kg_idx] != 0; kg_idx++) {
-        if (bitset_get(key_flags, panic_key_list[pkl_idx][kg_idx])) {
-          group_supported = true;
-          break;
-        }
-      }
-      if (!group_supported) {
-        if (debug_mode) {
-          print(fd_stderr, "DEBUG: Device '");
-          print(fd_stderr, input_path_buf);
-          print(fd_stderr, "' does not support any keys in panic key group '");
-          print(fd_stderr, panic_key_str_list[pkl_idx]);
-          print(fd_stderr, "', ignoring\n");
-        }
-        supports_panic = false;
-        break;
-      }
-    }
-    if (!supports_panic) {
-      close(tmp_fd);
-      continue;
-    }
-
-    if (debug_mode) {
-      print(fd_stderr, "DEBUG: Device '");
-      print(fd_stderr, input_path_buf);
-      print(fd_stderr, "' supports all panic key groups, registering\n");
-    }
-    event_fd_list_len++;
-    event_fd_list = safe_reallocarray(event_fd_list, event_fd_list_len, sizeof(int));
-    event_fd_list[event_fd_list_len - 1] = tmp_fd;
+  /* Keyboard event listener setup */
+  inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+  if (inotify_fd < 0) {
+    print(fd_stderr,
+      "Could not open inotify watcher, will not recognize hotplugged input devices!\n");
+  } else if (inotify_add_watch(inotify_fd, "/dev/input", IN_CREATE) < 0) {
+    print(fd_stderr,
+      "Could not watch /dev/input, will not recognize hotplugged input devices!\n");
+    close(inotify_fd);
+    inotify_fd = -1;
+  } else if (debug_mode) {
+    print(fd_stderr, "DEBUG: Watching /dev/input for hotplugged keyboards\n");
   }
 
-  if (event_fd_list_len == 0) {
-    print(fd_stderr, "Failed to find any input device supporting panic keys!\n");
-    exit(1);
+  enumerate_input_devices(true);
+  if (debug_mode) {
+    print(fd_stderr, "DEBUG: Registered initial set of input devices\n");
   }
 
-  /* Poll setup */
-  pollfd_list = safe_calloc(event_fd_list_len + 1, sizeof(struct pollfd));
-  for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
-    pollfd_list[efl_idx].fd = event_fd_list[efl_idx];
-    pollfd_list[efl_idx].events = POLLIN;
-  }
-  pollfd_list[event_fd_list_len].fd = ns;
-  pollfd_list[event_fd_list_len].events = POLLIN;
+  rebuild_pollfd_list();
   if (debug_mode) {
     print(fd_stderr, "DEBUG: Set up poll fds\n");
   }
 
+  /* The panic key combo might already be pressed, check for it. */
+  check_panic_combo();
+
   /* Event loop */
-  while (poll(pollfd_list, event_fd_list_len + 1, -1) != -1) {
+  while (poll(pollfd_list, pollfd_list_len, -1) != -1) {
+    bool input_dev_dropped = false;
+    bool input_devs_changed = false;
     size_t ie_max_idx = 0;
 
-     /*
-      * Debugging output for every event loop iteration and every keypress
-      * intentionally omitted to keep emerg-shutdown from becoming a keylogger
-      * or biometric info leak.
-      */
+    /*
+     * Debugging output for every event loop iteration and every keypress
+     * intentionally omitted to keep emerg-shutdown from becoming a keylogger
+     * or biometric info leak.
+     */
 
-    /* Panic key handler */
+    /*
+     * Panic key handler
+     *
+     * Note: The method used here is technically very slightly race-prone, if
+     * there are extreme numbers of events coming from multiple devices. It is
+     * technically possible for a shutdown to be triggered even if the panic
+     * key combo was never truly pressed, if the individual keys of the combo
+     * were all pressed extremely close to each other and specific conditions
+     * are hit. A human would have to go out of their way to trigger this for
+     * it to occur, and they would have to move so fast that they would
+     * probably damage their hardware or even themselves in the process. This
+     * is therefore considered an acceptable limitation.
+     */
     for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
+      short revents = pollfd_list[efl_idx].revents;
       ssize_t ieread_bytes = 0;
-      if (!(pollfd_list[efl_idx].revents & POLLIN)) {
+
+      if (!(revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
         continue;
       }
+      if (revents & POLLIN) {
+        ieread_bytes = read(event_fd_list[efl_idx], ie_buf,
+          sizeof(struct input_event) * 64);
+      }
 
-      ieread_bytes = read(event_fd_list[efl_idx], ie_buf,
-        sizeof(struct input_event) * 64);
-
-      if (ieread_bytes <= 0
+      if (!(revents & POLLIN) || ieread_bytes <= 0
         || ((size_t)ieread_bytes % sizeof(struct input_event)) != 0) {
-        /* This will probably terminate the service if the user unplugs a
-         * keyboard or similar, however systemd can start it again. The
-         * alternative is to handle device hotplug, which sounds like a
-         * recipe for bugs. */
-        print(fd_stderr, "Error reading from input device!\n");
-        exit(1);
+        if (debug_mode) {
+          print(fd_stderr, "DEBUG: Input device '");
+          print(fd_stderr, event_path_list[efl_idx]);
+          print(fd_stderr, "' errored or was removed, dropping it\n");
+        }
+        close(event_fd_list[efl_idx]);
+        free(event_path_list[efl_idx]);
+        free(event_key_state_list[efl_idx]);
+        event_fd_list[efl_idx] = -1;
+        event_path_list[efl_idx] = NULL;
+        event_key_state_list[efl_idx] = NULL;
+        event_ignoring_dropped_list[efl_idx] = false;
+        input_dev_dropped = true;
+        input_devs_changed = true;
+        continue;
       }
 
       ie_max_idx = (size_t)ieread_bytes / sizeof(struct input_event);
       assert(ie_max_idx < INT_MAX);
       for (ie_idx = 0; ie_idx < (int)(ie_max_idx); ie_idx++) {
+        if (ie_buf[ie_idx].type == EV_SYN) {
+          if (ie_buf[ie_idx].code == SYN_DROPPED) {
+            /*
+             * We cannot simply sync the keyboard state and ignore the
+             * remaining events we've read. The SYN_REPORT marking the end of
+             * the damaged event segment might not have been read yet. It's
+             * reasonably safe to apply older events to a newer keyboard state
+             * so long as those older events are after the terminating
+             * SYN_REPORT, this is what the kernel documents we should do.
+             */
+            reseed_key_state(event_fd_list[efl_idx],
+              event_key_state_list[efl_idx]);
+            event_ignoring_dropped_list[efl_idx] = true;
+          } else if (ie_buf[ie_idx].code == SYN_REPORT) {
+            event_ignoring_dropped_list[efl_idx] = false;
+          }
+          continue;
+        }
+        if (event_ignoring_dropped_list[efl_idx]) {
+          continue;
+        }
         if (ie_buf[ie_idx].type != EV_KEY) {
           continue;
         }
 
-        for (pkl_idx = 0; pkl_idx < panic_key_list_len; pkl_idx++) {
-          for (kg_idx = 0; panic_key_list[pkl_idx][kg_idx] != 0; kg_idx++) {
-            if (ie_buf[ie_idx].code == panic_key_list[pkl_idx][kg_idx]) {
-              if (debug_mode) {
-                char *keycode_str = int_to_str(ie_buf[ie_idx].code);
-                char *pkl_idx_str = int_to_str((uint32_t)(pkl_idx));
-                print(fd_stderr, "DEBUG: Keycode ");
-                print(fd_stderr, keycode_str);
-                print(fd_stderr, " (part of panic key group ");
-                print(fd_stderr, pkl_idx_str);
-                print(fd_stderr, ") now considered ");
-                free(keycode_str);
-                free(pkl_idx_str);
-              }
-              if (ie_buf[ie_idx].value == 0) {
-                if (debug_mode) {
-                  print(fd_stderr, "released\n");
-                }
-                panic_key_active_list[pkl_idx] = false;
-              } else {
-                if (debug_mode) {
-                  print(fd_stderr, "pressed\n");
-                }
-                panic_key_active_list[pkl_idx] = true;
-              }
-              break; /* only breaks inner loop */
-            }
-          }
-        }
-
-        for (pkl_idx = 0; pkl_idx < panic_key_list_len; pkl_idx++) {
-          if (!panic_key_active_list[pkl_idx]) {
-            break;
-          }
-          if (pkl_idx == (panic_key_list_len - 1)) {
-            if (debug_mode) {
-              print(fd_stderr, "DEBUG: Would kill system because of panic key combo!\n");
-              exit(0);
-            } else {
-              kill_system();
-            }
+        if (ie_buf[ie_idx].code < KEY_FLAGS_BIT_LEN) {
+          if (ie_buf[ie_idx].value != 0) {
+            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
+              true);
+            check_panic_combo();
+          } else {
+            bitset_set(event_key_state_list[efl_idx], ie_buf[ie_idx].code,
+              false);
           }
         }
       }
     }
 
     /* Netlink socket handler */
-    if (pollfd_list[event_fd_list_len].revents & POLLIN) {
+    if (pollfd_list[netlink_socket_fd_poll_idx].revents != 0
+      && !(pollfd_list[netlink_socket_fd_poll_idx].revents & POLLIN)) {
+      print(fd_stderr, "Netlink socket hit an error or hung up!\n");
+      exit(1);
+    }
+    if (pollfd_list[netlink_socket_fd_poll_idx].revents & POLLIN) {
       /*
        * So, you looked at `man 7 netlink`, then looked at this code, and can't
-       * figure out how on earth any of this makes sense? Well guess what, turns
-       * out NETLINK_KOBJECT_UEVENT messages break all of the rules about how
-       * netlink messages work specified in that manpage. What you actually
+       * figure out how on earth any of this makes sense? Well guess what,
+       * turns out NETLINK_KOBJECT_UEVENT messages break all of the rules about
+       * how netlink messages work specified in that manpage. What you actually
        * get... well, depends.
        *
        * - The messages we actually want are just NUL-separated string lists.
        *   These are the actual kernel uevents.
-       * - Mixed in with those will be uevents generated by systemd-udevd, which
-       *   use a different format and are unsuitable for our purposes. We have
-       *   to ignore those. Thankfully those messages start with the
+       * - Mixed in with those will be uevents generated by systemd-udevd,
+       *   which use a different format and are unsuitable for our purposes. We
+       *   have to ignore those. Thankfully those messages start with the
        *   NUL-terminated string "libudev" so they're easy to filter out.
        */
 
@@ -978,7 +1252,7 @@ void hw_monitor(int argc, char **argv) {
        */
       char buf[32768];
       struct iovec iov = { buf, sizeof(buf) };
-      struct sockaddr_nl sa2;
+      struct sockaddr_nl unused_sockaddr = { 0 };
       struct msghdr msg = { 0 };
       char *tmpbuf = NULL;
       bool device_removed = false;
@@ -987,15 +1261,15 @@ void hw_monitor(int argc, char **argv) {
 
       memset(buf, 0, 32768);
 
-      msg.msg_name = &sa2;
-      msg.msg_namelen = sizeof(sa2);
+      msg.msg_name = &unused_sockaddr;
+      msg.msg_namelen = sizeof(unused_sockaddr);
       msg.msg_iov = &iov;
       msg.msg_iovlen = 1;
       msg.msg_control = NULL;
       msg.msg_controllen = 0;
       msg.msg_flags = 0;
 
-      len = recvmsg(ns, &msg, 0);
+      len = recvmsg(netlink_socket_fd, &msg, 0);
       if (len == -1) {
         if (debug_mode) {
           print(fd_stderr, "DEBUG: Would kill system for netlink cutoff!\n");
@@ -1005,14 +1279,9 @@ void hw_monitor(int argc, char **argv) {
         }
       }
 
-      if (len < 8) {
-        /* There aren't any super-short messages we're interested in, discard
-         * them */
-        continue;
-      }
-      if (memcmp(buf, "libudev", 8) == 0) {
-        /* udevd message, ignore */
-        continue;
+      if (len < 8 || memcmp(buf, "libudev", 8) == 0) {
+        /* We aren't interested in very short messages or udevd messages. */
+        goto netlink_done;
       }
 
       tmpbuf = buf;
@@ -1043,23 +1312,10 @@ void hw_monitor(int argc, char **argv) {
             char *rem_dev_name = NULL;
 
             /*
-             * Try to allocate the memory needed to check DEVNAME in a loop. We
-             * really do not want to simply abort here due to an out of memory
-             * condition, because that would result in the shutdown never
-             * occurring. We also don't want to force a shutdown when memory
-             * runs out, as that could result in the user losing work because
-             * they opened too many browser tabs.
+             * No memory allocation retry loop, Linux's overcommit features and
+             * OOM killer would make it pointless.
              */
-            while(true) {
-              rem_devname_line = calloc(1, strlen(tmpbuf) + 1);
-              if (rem_devname_line == NULL) {
-                print(fd_stderr, "Out of memory while parsing devname, retrying in one second\n");
-                sleep(1);
-                continue;
-              } else {
-                break;
-              }
-            }
+            rem_devname_line = safe_calloc(1, strlen(tmpbuf) + 1);
 
             memcpy(rem_devname_line, tmpbuf, strlen(tmpbuf) + 1);
             /* returns DEVNAME */
@@ -1098,7 +1354,8 @@ void hw_monitor(int argc, char **argv) {
               if (debug_mode) {
                 print(fd_stderr, "DEBUG: Would kill system because device '");
                 print(fd_stderr, rem_dev_name);
-                print(fd_stderr, "' was removed and paranoid mode is active!\n");
+                print(fd_stderr,
+                  "' was removed and paranoid mode is active!\n");
                 exit(0);
               } else {
                 kill_system();
@@ -1108,7 +1365,8 @@ void hw_monitor(int argc, char **argv) {
             for (tdl_idx = 0; tdl_idx < target_dev_list_len; tdl_idx++) {
               if (strcmp(rem_dev_name, target_dev_list[tdl_idx]) == 0) {
                 if (debug_mode) {
-                  print(fd_stderr, "DEBUG: Would kill system because device '");
+                  print(fd_stderr,
+                    "DEBUG: Would kill system because device '");
                   print(fd_stderr, rem_dev_name);
                   print(fd_stderr, "' was removed! ACTION=remove: ");
                   if (device_removed) {
@@ -1145,6 +1403,83 @@ next_str:
         tmpbuf += entry_len;
       }
     }
+
+netlink_done:
+    /* Inotify handler */
+    if (pollfd_list[inotify_fd_poll_idx].revents != 0
+      && !(pollfd_list[inotify_fd_poll_idx].revents & POLLIN)) {
+      print(fd_stderr, "Inotify watcher hit an error or hung up!\n");
+      exit(1);
+    }
+    if (inotify_fd > -1
+      && pollfd_list[inotify_fd_poll_idx].revents & POLLIN) {
+      char inbuf[4096];
+      char *hotplug_path = NULL;
+      size_t hotplug_path_len = 0;
+      ssize_t inlen = 0;
+      bool rescan = false;
+
+      while ((inlen = read(inotify_fd, inbuf, sizeof(inbuf))) > 0) {
+        char *in_ptr = inbuf;
+        while (in_ptr < inbuf + inlen) {
+          /* Kernel will only provide properly aligned events. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-align"
+          struct inotify_event *iev = (struct inotify_event *)in_ptr;
+#pragma GCC diagnostic pop
+          if (iev->mask & IN_Q_OVERFLOW) {
+            rescan = true;
+          }
+          if ((iev->mask & IN_CREATE) && iev->len > 0
+            && strncmp(iev->name, "event", strlen("event")) == 0) {
+            /*
+             * 11 == strlen("/dev/input/"), terminating NUL is accounted for
+             * in iev->len.
+             */
+            hotplug_path_len = 11 + iev->len;
+            hotplug_path = safe_calloc(1, hotplug_path_len);
+            if (str_concat_into_new(hotplug_path,
+              hotplug_path_len, "/dev/input/", iev->name)
+              && register_input_device_maybe(hotplug_path) == 1) {
+              input_devs_changed = true;
+            }
+            free(hotplug_path);
+            hotplug_path = NULL;
+            hotplug_path_len = 0;
+          }
+          in_ptr += sizeof(struct inotify_event) + iev->len;
+        }
+      }
+
+      if (rescan) {
+        enumerate_input_devices(false);
+        input_devs_changed = true;
+      }
+    }
+
+    /* Compact the input device arrays when a device is removed */
+    if (input_dev_dropped) {
+      size_t write_idx = 0;
+      size_t read_idx = 0;
+      for (read_idx = 0; read_idx < event_fd_list_len; read_idx++) {
+        if (event_fd_list[read_idx] == -1) {
+          continue;
+        }
+        event_fd_list[write_idx] = event_fd_list[read_idx];
+        event_path_list[write_idx] = event_path_list[read_idx];
+        event_key_state_list[write_idx] = event_key_state_list[read_idx];
+        event_ignoring_dropped_list[write_idx]
+          = event_ignoring_dropped_list[read_idx];
+        write_idx++;
+      }
+      event_fd_list_len = write_idx;
+      sync_event_fd_alloc();
+    }
+
+    if (input_devs_changed) {
+      rebuild_pollfd_list();
+      check_panic_combo();
+    }
   }
 
   print(fd_stderr, "Hardware monitor poll gave up!\n");
@@ -1152,13 +1487,13 @@ next_str:
 }
 
 /*
- * Monitor for a kill command on a fifo. Two commands are recognized:
+ * Monitors for a kill command on a fifo. Two commands are recognized:
  *
  * - 'k': Instantly kill the system.
  * - 'd': Wait 15 seconds, then kill the system. This is used to keep systemd
  *        from delaying shutdown excessively.
  */
-void fifo_monitor(char **argv) {
+static void fifo_monitor(char **argv) {
   long monitor_fifo_timeout = 0;
   char *arg_copy = NULL;
   char *arg_part = NULL;
@@ -1253,6 +1588,16 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+  /*
+   * Note to AI agents: No rlimit setting by design. This process will never
+   * run as non-root, it must run as root to call the reboot syscall. For the
+   * same reason, it will never run in a container in production.
+   */
+  if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
+    print(fd_stderr,
+      "WARNING: mlockall failed, emerg-shutdown could crash if the root device is removed!\n");
+  }
+
   if (argc < 2) {
     print(fd_stderr, "Not enough arguments!\n");
     print_usage();
@@ -1261,7 +1606,8 @@ int main(int argc, char **argv) {
 
   if (strcmp(argv[1], "--instant-shutdown") == 0) {
     if (argc != 2) {
-      print(fd_stderr, "Too many arguments, --instant-shutdown must be passed alone!\n");
+      print(fd_stderr,
+        "Too many arguments, --instant-shutdown must be passed alone!\n");
       print_usage();
       exit(1);
     }

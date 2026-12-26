@@ -1,0 +1,8 @@
+## Kicksecure security-misc: force nodev,nosuid,noexec on user-mounted disks.
+##
+## Note: Intentionally not using udev to configure udisks2 mount options. That
+## would make it harder for a sysadmin to adjust these settings.
+
+[defaults]
+defaults=nodev,nosuid,noexec
+allow=noexec,nodev,nosuid,atime,noatime,nodiratime,relatime,strictatime,lazytime,ro,rw,sync,dirsync,noload,acl,nosymfollow

@@ -1,0 +1,6 @@
+Name: Mount the per-account runtime directory noexec (by package security-misc-shared)
+Default: yes
+Priority: -1
+Session-Type: Additional
+Session:
+	optional	pam_exec.so seteuid /usr/libexec/security-misc/pam-remount-run-user-noexec

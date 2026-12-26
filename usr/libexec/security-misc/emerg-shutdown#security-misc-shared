@@ -17,16 +17,22 @@ in_dracut='false'
 if [ -f '/dracut-state.sh' ]; then
   in_dracut='true'
 fi
-binary_prefix='/run'
+binary_prefix='/usr/bin'
 EMERG_SHUTDOWN_KEYS=''
 DEBUG="${DEBUG:-false}"
 root_devices[0]=''
 debug_maybe=()
 
+if [ ! -x '/usr/bin/emerg-shutdown' ]; then
+  printf '%s\n' 'emerg-shutdown binary /usr/bin/emerg-shutdown is missing or not executable!' >&2
+  exit 1
+fi
+
 ## Read emergency shutdown key configuration
 for config_file in /etc/security-misc/emerg-shutdown/*.conf /usr/local/etc/security-misc/emerg-shutdown/*.conf; do
   if [ -f "${config_file}" ]; then
     bash -n "${config_file}"
+    # shellcheck disable=SC1090
     source "${config_file}"
   fi
 done
@@ -43,20 +49,6 @@ if [ "${in_dracut}" = 'true' ]; then
 else
   ## Find the devices that make up the root device
   readarray -t root_devices < <(/usr/libexec/helper-scripts/get-backing-devices-for-mountpoint '/') || true;
-
-  if [ ! -f '/run/emerg-shutdown' ]; then
-    if [ -f '/usr/bin/emerg-shutdown' ]; then
-      cp -- /usr/bin/emerg-shutdown /run/emerg-shutdown
-    else
-      /usr/libexec/security-misc/compile-emerg-shutdown \
-        /usr/src/security-misc/emerg-shutdown.c \
-        /run/emerg-shutdown \
-        || {
-          printf '%s\n' 'Could not compile emerg-shutdown executable!'
-          exit 1
-        }
-    fi
-  fi
 
   ## memlockd daemonizes itself, so no need to background it.
   memlockd -c /usr/share/security-misc/security-misc-memlockd.cfg || true

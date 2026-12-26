@@ -1,0 +1,27 @@
+remount-secure reads '*.conf' files from the following locations, in the order
+shown:
+
+  /etc/remount-secure.d/*.conf
+  /usr/local/etc/remount-secure.d/*.conf
+
+Files without a '.conf' filename extension are ignored. Files read later
+override earlier ones. Each line in each conffile must be formatted as
+'option=value'.
+
+The only supported option is `remount_secure_level`, which can be set to a
+value between 0 and 3 inclusive.
+
+0: Disable remount-secure.
+1: Remount many directories with nosuid and nodev options.
+2: Additionally remount many directories with the noexec option. Excludes
+   /home.
+3: Additionally remount /home with the noexec option. (This is the default.)
+
+If you wish to disable remount-secure for a single boot, add 'noremountsecure'
+to the kernel command line in GRUB during bootup.
+
+For more information see:
+
+https://www.kicksecure.com/wiki/Noexec
+https://www.kicksecure.com/wiki/Dev/remount-secure
+https://www.kicksecure.com/wiki/Grub#Temporary_Kernel_Boot_Parameter_Change
