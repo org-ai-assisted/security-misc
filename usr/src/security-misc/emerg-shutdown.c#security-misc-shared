@@ -645,7 +645,12 @@ static int register_input_device_maybe(const char *input_path) {
   char *path_copy = NULL;
   uint64_t *new_key_state = NULL;
 
-  /* Refuse to register an already registered device. */
+  /*
+   * Refuse to register an already registered device. A removed device is
+   * dropped before new devices are looked at, so a replacement with the same
+   * path is refused only if unplugged and replugged within one event loop
+   * iteration, which is too short for real hardware.
+   */
   for (efl_idx = 0; efl_idx < event_fd_list_len; efl_idx++) {
     if (event_path_list[efl_idx] != NULL
       && strcmp(event_path_list[efl_idx], input_path) == 0) {
@@ -1123,7 +1128,11 @@ static void hw_monitor(int argc, char **argv) {
     print(fd_stderr, "DEBUG: Set up poll fds\n");
   }
 
-  /* The panic key combo might already be pressed, check for it. */
+  /*
+   * The panic key combo might already be pressed, check for it. Keyboards are
+   * queried one after another, so a key released within those microseconds
+   * still counts. Same acceptable limitation as in the panic key handler.
+   */
   check_panic_combo();
 
   /* Event loop */

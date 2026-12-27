@@ -753,6 +753,10 @@ main() {
    preparation
 
    if [ -n "${set_level_requested}" ]; then
+      ## Two concurrent writers would share one staging file. Re-executes this
+      ## script with "$@" under the lock, or exits 75 if already locked.
+      # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/lockfile.sh
+      source "${HELPER_SCRIPTS_PATH:-}/usr/libexec/helper-scripts/lockfile.sh"
       set_level "${set_level_requested}"
       exit 0
    fi
