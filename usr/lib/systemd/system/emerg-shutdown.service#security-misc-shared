@@ -15,6 +15,8 @@ After=systemd-udevd.service
 Wants=local-fs.target
 After=local-fs.target
 ConditionPathExists=!/usr/share/qubes/marker-vm
+## A container has no boot media of its own.
+ConditionVirtualization=!container
 ## Do not run emerg-shutdown.service in case 'rd.live.ram' or 'rd.live.ram=1'
 ## is set.
 ## https://forums.kicksecure.com/t/how-to-run-iso-live-mode-from-ram/1542/9
