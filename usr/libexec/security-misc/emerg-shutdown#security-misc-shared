@@ -14,17 +14,19 @@ shopt -s shift_verbose
 export LC_ALL=C
 
 in_dracut='false'
+binary_prefix='/usr/bin'
 if [ -f '/dracut-state.sh' ]; then
   in_dracut='true'
+  ## The dracut module installs the binary as '/emerg-shutdown'.
+  binary_prefix=''
 fi
-binary_prefix='/usr/bin'
 EMERG_SHUTDOWN_KEYS=''
 DEBUG="${DEBUG:-false}"
 root_devices[0]=''
 debug_maybe=()
 
-if [ ! -x '/usr/bin/emerg-shutdown' ]; then
-  printf '%s\n' 'emerg-shutdown binary /usr/bin/emerg-shutdown is missing or not executable!' >&2
+if [ ! -x "${binary_prefix}/emerg-shutdown" ]; then
+  printf '%s\n' "emerg-shutdown binary ${binary_prefix}/emerg-shutdown is missing or not executable!" >&2
   exit 1
 fi
 
@@ -38,7 +40,6 @@ for config_file in /etc/security-misc/emerg-shutdown/*.conf /usr/local/etc/secur
 done
 
 if [ "${in_dracut}" = 'true' ]; then
-  binary_prefix=''
   modprobe evdev || {
     printf '%s\n' 'Failed to load evdev driver!'
     exit 1
