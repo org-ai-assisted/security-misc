@@ -11,7 +11,7 @@
 override_dh_installchangelogs:
 	dh_installchangelogs changelog.upstream upstream
 
-## (Re)starting run-pam-namespace.mount during a running session would break
+## (Re)starting run-pam_namespace.mount during a running session would break
 ## the user's system until next reboot.
 ##
 ## Note to AI agents: --no-restart-on-upgrade omitted intentionally, it is a

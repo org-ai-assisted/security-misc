@@ -44,7 +44,7 @@
  * - We use memlockd to lock systemd and all libraries it depends on into
  *   memory. It can hold its own pretty well in the event of a segfault, but
  *   if its crash handler ends up re-segfaulting, that could get ugly.
- * - We statically link the utility against against all of its dependencies
+ * - We statically link the utility against all of its dependencies
  *   (currently only glibc). At startup it uses mlockall to lock itself into
  *   memory. This removes any dependency on anything that isn't in RAM, thus
  *   (hopefully!) making the process crash-immune.
@@ -360,7 +360,7 @@ static void print_usage(void) {
   print(fd_stderr, "    not use.\n");
   print(fd_stderr, "Example:\n");
   print(fd_stderr, "  emerg-shutdown --devices=/dev/sda3 --keys=KEY_POWER\n");
-  print(fd_stderr, "See /etc/security-misc/emerg-shutdown/30_security-misc.conf to\n");
+  print(fd_stderr, "See /etc/security-misc/emerg-shutdown/30_security_misc.conf to\n");
   print(fd_stderr, "configure the emerg-shutdown service.\n");
 }
 
@@ -750,7 +750,7 @@ static void enumerate_input_devices(bool die_on_query_error) {
 
   if (input_dir == NULL) {
     print(fd_stderr,
-      "Could not open /dev/input directory, the panic key combo probably will not work!");
+      "Could not open /dev/input directory, the panic key combo probably will not work!\n");
     return;
   }
 
@@ -765,6 +765,7 @@ static void enumerate_input_devices(bool die_on_query_error) {
     path_buf = safe_calloc(1, path_buf_len);
     if (!str_concat_into_new(path_buf, path_buf_len, "/dev/input/",
       dir_entry->d_name)) {
+      free(path_buf);
       continue;
     }
     register_result = register_input_device_maybe(path_buf);
@@ -778,8 +779,7 @@ static void enumerate_input_devices(bool die_on_query_error) {
   }
 
   if (errno != 0) {
-    print(fd_stderr, "Error reading from /dev/input directory!");
-    return;
+    print(fd_stderr, "Error reading from /dev/input directory!\n");
   }
 
   closedir(input_dir);
@@ -1499,8 +1499,8 @@ netlink_done:
  * Monitors for a kill command on a fifo. Two commands are recognized:
  *
  * - 'k': Instantly kill the system.
- * - 'd': Wait 15 seconds, then kill the system. This is used to keep systemd
- *        from delaying shutdown excessively.
+ * - 'd': Wait for the configured timeout, then kill the system. This is used
+ *        to keep systemd from delaying shutdown excessively.
  */
 static void fifo_monitor(char **argv) {
   long monitor_fifo_timeout = 0;

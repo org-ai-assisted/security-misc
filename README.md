@@ -1006,9 +1006,6 @@ These can be opted-in by the user:
 - `permission-hardener.service` - Applies permission hardening at boot.
   See [permission-hardener.service](https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener#permission-hardener.service).
 
-- `remount-secure.service` - Remounts filesystems with hardened options.
-  See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
-
 - `proc-hidepid.service` - Mounts `/proc` with `hidepid=2`.
   See [hidepid](https://www.kicksecure.com/wiki/Security-misc#hidepid).
 
@@ -1022,7 +1019,7 @@ These can be opted-in by the user:
   In development.
 
 - `memlockd.service` - Memory locking daemon (used internally by `emerg-shutdown`).
-  Can be enabled if the user intents to use `memlockd.service`.
+  Can be enabled if the user intends to use `memlockd.service`.
 
 See: `/usr/lib/systemd/system-preset/50-security-misc.preset`
 
