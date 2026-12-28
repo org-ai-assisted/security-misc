@@ -1,0 +1,16 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+## Linked for poweroff, reboot, halt, kexec, soft-reboot and exit.target.
+##
+## Shortens the time limit of 30 minutes set by systemd. When it is reached,
+## the 'JobTimeoutAction=' of the target forces the requested action.
+## "ensure-shutdown@.service" covers a hang after that.
+##
+## This must be longer than the default 'TimeoutStopSec=' of 90 seconds, so that
+## a single stuck service does not cut off the others.
+
+[Unit]
+JobTimeoutSec=2min

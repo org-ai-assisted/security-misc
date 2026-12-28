@@ -994,6 +994,26 @@ See:
 - `/etc/usbguard/IPCAccessControl.d/`
 - `/usr/lib/systemd/system/usbguard.service.d/30_security-misc.conf`
 
+## Shutdown time limits
+
+A stuck shutdown is forced to complete. Poweroff stays a poweroff, reboot stays a
+reboot, and so on.
+
+- After 2 minutes, systemd stops waiting for services. It then still kills all
+  processes, unmounts file systems and lets the RAM wipe run.
+
+- After 5 minutes, `ensure-shutdown@.service` forces the action at once, without
+  unmounting. This covers poweroff, reboot, halt and kexec. It is not used in
+  containers and Qubes VMs.
+
+Neither helps if the kernel hangs, or if the root disk hangs before shutdown is
+requested.
+
+See:
+
+- `/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf`
+- `/usr/lib/systemd/system/ensure-shutdown@.service`
+
 ## Systemd preset defaults
 
 The following services are explicitly disabled by default in the systemd
@@ -1011,12 +1031,6 @@ These can be opted-in by the user:
 
 - `harden-module-loading.service` - Disables kernel module loading after boot.
   [Harden Module Loading](https://www.kicksecure.com/wiki/Security-misc#Harden_Module_Loading) can cause major breakage.
-
-- `ensure-shutdown.service` - Forced shutdown watchdog.
-  In development.
-
-- `ensure-shutdown-trigger.service` - Companion trigger for forced shutdown.
-  In development.
 
 - `memlockd.service` - Memory locking daemon (used internally by `emerg-shutdown`).
   Can be enabled if the user intends to use `memlockd.service`.

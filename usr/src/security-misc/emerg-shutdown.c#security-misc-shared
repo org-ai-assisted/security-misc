@@ -97,13 +97,11 @@
 #include <limits.h>
 #include <assert.h>
 #include <sys/mman.h>
+#include <time.h>
 
 //#define fd_stdin 0
 //#define fd_stdout 1
 #define fd_stderr 2
-
-#define hw_monitor_val 1
-#define fifo_monitor_val 2
 
 #define max_sig_num 31
 
@@ -352,7 +350,7 @@ static void print_usage(void) {
   print(fd_stderr, "    Verbosely reports events that emerg-shutdown is monitoring and\n");
   print(fd_stderr, "    internal program state. If a shutdown would be triggered, prints a\n");
   print(fd_stderr, "    clear message indicating this and exits without shutting down.\n");
-  print(fd_stderr, "  --monitor-fifo\n");
+  print(fd_stderr, "  --ensure-shutdown=poweroff|reboot|halt|kexec\n");
   print(fd_stderr, "    Used internally to implement the ensure-shutdown service. Do\n");
   print(fd_stderr, "    not use.\n");
   print(fd_stderr, "  --timeout=TIMEOUT\n");
@@ -473,8 +471,8 @@ static void load_list(const char *arg, size_t *result_list_len_ref,
   free(arg_copy);
 }
 
-/* Forcibly powers off the system. */
-static void kill_system(void) {
+/* Forcibly powers off the system, or does what reboot_cmd says instead. */
+static void kill_system(unsigned int reboot_cmd) {
   /*
    * It isn't safe to simply call the reboot syscall here - there is a
    * graphics driver bug in the i915 driver on Bookworm that will throw a
@@ -550,7 +548,7 @@ static void kill_system(void) {
 
 trykill:
   syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
-    LINUX_REBOOT_CMD_POWER_OFF, NULL);
+    reboot_cmd, NULL);
   /*
    * This syscall can return, and if we exit after it returns but before the
    * system shuts down, the system may not shut down. Wait for shutdown to
@@ -835,7 +833,7 @@ static void check_panic_combo(void) {
     print(fd_stderr, "DEBUG: Would kill system because of panic key combo!\n");
     exit(0);
   }
-  kill_system();
+  kill_system(LINUX_REBOOT_CMD_POWER_OFF);
 }
 
 /*
@@ -1289,7 +1287,7 @@ static void hw_monitor(int argc, char **argv) {
           print(fd_stderr, "DEBUG: Would kill system for netlink cutoff!\n");
           exit(0);
         } else {
-          kill_system();
+          kill_system(LINUX_REBOOT_CMD_POWER_OFF);
         }
       }
 
@@ -1353,7 +1351,7 @@ static void hw_monitor(int argc, char **argv) {
                   "' was removed and paranoid mode is active!\n");
                 exit(0);
               } else {
-                kill_system();
+                kill_system(LINUX_REBOOT_CMD_POWER_OFF);
               }
             }
 
@@ -1384,7 +1382,7 @@ static void hw_monitor(int argc, char **argv) {
                   print(fd_stderr, "\n");
                   exit(0);
                 } else {
-                  kill_system();
+                  kill_system(LINUX_REBOOT_CMD_POWER_OFF);
                 }
               }
             }
@@ -1480,101 +1478,69 @@ netlink_done:
 }
 
 /*
- * Monitors for a kill command on a fifo. Two commands are recognized:
- *
- * - 'k': Instantly kill the system.
- * - 'd': Wait for the configured timeout, then kill the system. This is used
- *        to keep systemd from delaying shutdown excessively.
+ * Waits, then forces the shutdown action that was requested. The normal
+ * shutdown ends this process by finishing first.
  */
-static void fifo_monitor(char **argv) {
-  long monitor_fifo_timeout = 0;
-  char *arg_copy = NULL;
-  char *arg_part = NULL;
-  char *arg_num_end = NULL;
-  const char *trigger_fifo_path = "/run/emerg-shutdown-trigger";
-  int trigger_fifo_fd = 0;
-  struct pollfd trigger_fifo_poll = { 0 };
-  char trigger_fifo_charbuf = '\0';
-  ssize_t trigger_fifo_readlen = 0;
+static void ensure_shutdown(char **argv) {
+  static const struct {
+    const char *name;
+    unsigned int reboot_cmd;
+  } action_list[] = {
+    { "poweroff", LINUX_REBOOT_CMD_POWER_OFF },
+    { "reboot", LINUX_REBOOT_CMD_RESTART },
+    { "halt", LINUX_REBOOT_CMD_HALT },
+    { "kexec", LINUX_REBOOT_CMD_KEXEC },
+  };
+  const char *action_name = argv[1] + strlen("--ensure-shutdown=");
+  const char *timeout_str = NULL;
+  char *num_end = NULL;
+  unsigned int reboot_cmd = 0;
+  bool action_found = false;
+  long timeout = 0;
+  size_t action_idx = 0;
+  struct timespec remaining = { 0 };
+
+  for (action_idx = 0;
+    action_idx < sizeof(action_list) / sizeof(action_list[0]); action_idx++) {
+    if (strcmp(action_name, action_list[action_idx].name) == 0) {
+      reboot_cmd = action_list[action_idx].reboot_cmd;
+      action_found = true;
+    }
+  }
+  if (!action_found) {
+    print(fd_stderr, "Unknown action for --ensure-shutdown!\n");
+    print_usage();
+    exit(1);
+  }
 
   if (strncmp(argv[2], "--timeout=", strlen("--timeout=")) != 0) {
-    print(fd_stderr, "Timeout not passed for --monitor-fifo!\n");
+    print(fd_stderr, "Timeout not passed for --ensure-shutdown!\n");
     print_usage();
     exit(1);
   }
-
-  arg_copy = safe_calloc(1, strlen(argv[2]) + 1);
-  memcpy(arg_copy, argv[2], strlen(argv[2]) + 1);
-  /* returns "--timeout" */
-  arg_part = strtok(arg_copy, "=");
-  /* returns everything after the = sign */
-  arg_part = strtok(NULL, "");
-  if (arg_part == NULL) {
-    print(fd_stderr, "Timeout value is missing!\n");
-    print_usage();
-    exit(1);
-  }
+  timeout_str = argv[2] + strlen("--timeout=");
   errno = 0;
-  monitor_fifo_timeout = strtol(arg_part, &arg_num_end, 10);
-  if (errno == ERANGE || monitor_fifo_timeout > UINT_MAX) {
-    print(fd_stderr, "Timeout out of range!\n");
+  timeout = strtol(timeout_str, &num_end, 10);
+  if (errno != 0 || num_end == timeout_str || *num_end != '\0'
+    || timeout < 1 || timeout > INT_MAX) {
+    print(fd_stderr, "Timeout is not a valid number of seconds!\n");
     print_usage();
     exit(1);
   }
-  if (*arg_num_end != '\0') {
-    print(fd_stderr, "Timeout is not purely numeric!\n");
-    print_usage();
-    exit(1);
-  }
-  if (monitor_fifo_timeout < 1) {
-    print(fd_stderr, "Timeout is less than one!\n");
-    print_usage();
-    exit(1);
-  }
-
-  free(arg_copy);
-  arg_copy = NULL;
-  arg_part = NULL;
-  arg_num_end = NULL;
-
-  if (mkfifo(trigger_fifo_path, 0600) == -1) {
-    print(fd_stderr, "Cannot create trigger fifo!\n");
-    exit(1);
-  }
-
-  trigger_fifo_fd = open(trigger_fifo_path, O_RDONLY | O_NONBLOCK);
-  if (trigger_fifo_fd == -1) {
-    print(fd_stderr, "Cannot open trigger fifo for reading!\n");
-    exit(1);
-  }
-
-  trigger_fifo_poll.fd = trigger_fifo_fd;
-  trigger_fifo_poll.events = POLLIN;
 
   ignore_signals(true); /* ignore even SIGTERM */
 
-  while (poll(&trigger_fifo_poll, 1, -1) != -1) {
-    trigger_fifo_readlen = read(trigger_fifo_fd, &trigger_fifo_charbuf, 1);
-    if (trigger_fifo_readlen != 1) {
-      print(fd_stderr, "Error reading from trigger fifo!\n");
-      exit(1);
-    }
-    if (trigger_fifo_charbuf == 'k') {
-      kill_system();
-    } else if (trigger_fifo_charbuf == 'd') {
-      sleep((unsigned int)monitor_fifo_timeout);
-      kill_system();
-    }
+  remaining.tv_sec = timeout;
+  while (nanosleep(&remaining, &remaining) == -1 && errno == EINTR) {
+    continue;
   }
 
-  print(fd_stderr, "Trigger fifo poll gave up!\n");
-  exit(1);
+  print(fd_stderr, "Shutdown is stuck, forcing it now!\n");
+  kill_system(reboot_cmd);
 }
 
 #ifndef EMERG_SHUTDOWN_NO_MAIN
 int main(int argc, char **argv) {
-  int monitor_mode = hw_monitor_val;
-
   /* Prerequisite check */
   if (getuid() != 0) {
     print(fd_stderr, "This program must be run as root!\n");
@@ -1605,28 +1571,20 @@ int main(int argc, char **argv) {
       exit(1);
     }
 
-    kill_system();
+    kill_system(LINUX_REBOOT_CMD_POWER_OFF);
   }
-  if (strcmp(argv[1], "--monitor-fifo") == 0) {
+  if (strncmp(argv[1], "--ensure-shutdown=",
+    strlen("--ensure-shutdown=")) == 0) {
     if (argc != 3) {
-      print(fd_stderr, "Wrong number of arguments for --monitor-fifo!\n");
+      print(fd_stderr, "Wrong number of arguments for --ensure-shutdown!\n");
       print_usage();
       exit(1);
     }
 
-    monitor_mode = fifo_monitor_val;
+    ensure_shutdown(argv);
   }
 
-  if (monitor_mode == hw_monitor_val) {
-    /* hw_monitor handles its own argument parsing */
-    hw_monitor(argc, argv);
-  } else if (monitor_mode == fifo_monitor_val) {
-    /* fifo_monitor handles its own argument parsing */
-    fifo_monitor(argv);
-  } else {
-    print(fd_stderr, "Unknown monitor mode chosen!\n");
-    print_usage();
-    exit(1);
-  }
+  /* hw_monitor handles its own argument parsing */
+  hw_monitor(argc, argv);
 }
 #endif /* EMERG_SHUTDOWN_NO_MAIN */
