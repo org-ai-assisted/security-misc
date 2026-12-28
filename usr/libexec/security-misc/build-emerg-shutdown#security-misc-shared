@@ -19,7 +19,7 @@ export LC_ALL=C
 tmp_output="$(mktemp -- /usr/bin/emerg-shutdown.XXXXXX)"
 
 cleanup() {
-  rm -f -- "${tmp_output}"
+  safe-rm -f -- "${tmp_output}"
 }
 trap cleanup EXIT
 
@@ -33,4 +33,8 @@ trap cleanup EXIT
 
 chmod 0755 -- "${tmp_output}"
 mv -f -- "${tmp_output}" /usr/bin/emerg-shutdown
+
+## systemd-tmpfiles does not replace an existing file. The package installation
+## runs it after this script, which creates this copy again.
+safe-rm -f -- /run/initramfs/ensure-shutdown
 trap - EXIT

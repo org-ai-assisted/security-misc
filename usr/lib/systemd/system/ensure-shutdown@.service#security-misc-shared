@@ -23,6 +23,8 @@
 Description=Force %i if shutdown gets stuck
 Documentation=https://github.com/Kicksecure/security-misc
 DefaultDependencies=no
+## Without this, a fast shutdown could go on before this unit has started.
+Before=final.target
 SurviveFinalKillSignal=yes
 ConditionVirtualization=!container
 ConditionPathExists=!/usr/share/qubes/marker-vm
