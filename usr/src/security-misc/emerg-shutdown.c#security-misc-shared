@@ -1043,7 +1043,7 @@ static void hw_monitor(int argc, char **argv) {
       print(fd_stderr, "'\n");
       free(tdl_idx_str);
     }
-    target_dev_list[tdl_idx] = calloc(1, strlen(target_dev_name) + 1);
+    target_dev_list[tdl_idx] = safe_calloc(1,strlen(target_dev_name) + 1);
     memcpy(target_dev_list[tdl_idx], target_dev_name,
       strlen(target_dev_name) + 1);
     free(target_dev_parse);
