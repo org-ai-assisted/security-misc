@@ -140,7 +140,7 @@ struct name_value {
     const char *name;
     const uint32_t value;
 };
-/* TODO: Consider using a template here like kloak uses. */
+/* TODO-HUMAN-DEVELOPER-ONLY: Consider using a template here like kloak uses. */
 static struct name_value key_table[] = {
         {"KEY_ESC", KEY_ESC},
         {"KEY_1", KEY_1},
