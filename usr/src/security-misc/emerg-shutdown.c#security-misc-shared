@@ -549,6 +549,11 @@ static void kill_system(unsigned int reboot_cmd) {
 trykill:
   syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
     reboot_cmd, NULL);
+  if (reboot_cmd == LINUX_REBOOT_CMD_KEXEC) {
+    /* No kernel is loaded. Reboot instead, like systemd does. */
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+      LINUX_REBOOT_CMD_RESTART, NULL);
+  }
   /*
    * This syscall can return, and if we exit after it returns but before the
    * system shuts down, the system may not shut down. Wait for shutdown to
