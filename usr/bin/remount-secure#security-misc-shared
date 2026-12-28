@@ -358,6 +358,7 @@ folder_is_absent() {
             ;;
          *)
             ancestor='.'
+            break
             ;;
       esac
    done
