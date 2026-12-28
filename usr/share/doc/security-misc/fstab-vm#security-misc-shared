@@ -35,6 +35,3 @@ proc                                                         /proc            pr
 
 ## noexec optional
 /home                                                        /home            none      nofail,bind,nosuid,nodev,noexec          0      0
-
-## TODO:
-#/sys
