@@ -34,7 +34,8 @@ trap cleanup EXIT
 chmod 0755 -- "${tmp_output}"
 mv -f -- "${tmp_output}" /usr/bin/emerg-shutdown
 
-## systemd-tmpfiles does not replace an existing file. The package installation
-## runs it after this script, which creates this copy again.
-safe-rm -f -- /run/initramfs/ensure-shutdown
+## Update the copy used by "ensure-shutdown@.service" too, because
+## systemd-tmpfiles does not replace an existing file.
+install -D -m 0700 -- /usr/bin/emerg-shutdown /run/initramfs/ensure-shutdown.new
+mv -f -- /run/initramfs/ensure-shutdown.new /run/initramfs/ensure-shutdown
 trap - EXIT
