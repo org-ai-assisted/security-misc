@@ -1004,7 +1004,7 @@ reboot, and so on.
 
 - After 5 minutes, `ensure-shutdown@.service` forces the action at once, without
   unmounting. This covers poweroff, reboot, halt and kexec. It is not used in
-  containers and Qubes VMs.
+  containers.
 
 Neither helps if the kernel hangs, or if the root disk hangs before shutdown is
 requested.

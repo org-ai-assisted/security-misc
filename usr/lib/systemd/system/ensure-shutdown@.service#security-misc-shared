@@ -27,7 +27,6 @@ DefaultDependencies=no
 Before=final.target
 SurviveFinalKillSignal=yes
 ConditionVirtualization=!container
-ConditionPathExists=!/usr/share/qubes/marker-vm
 
 [Service]
 Type=exec
