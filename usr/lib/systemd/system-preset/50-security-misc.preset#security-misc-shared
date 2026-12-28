@@ -14,10 +14,11 @@ disable proc-hidepid.service
 ## https://github.com/Kicksecure/security-misc/issues/159
 disable harden-module-loading.service
 
+## TODO: polish, test
 ## Disable due to timing difficulties. See:
 ## https://github.com/systemd/systemd/issues/38261#issuecomment-3134580852
 ##
-## TODO: Replace with 'JobTimeoutSec=' drop-ins for the shutdown targets. See:
+## Discussion of a possible replacement, nothing decided:
 ## https://forums.kicksecure.com/t/emerg-shutdown-not-showing-any-messages-at-shutdown-18-0-8-7-feedback/1488/12
 disable ensure-shutdown.service
 disable ensure-shutdown-trigger.service
