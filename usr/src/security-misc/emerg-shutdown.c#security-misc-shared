@@ -1207,6 +1207,11 @@ static void hw_monitor(int argc, char **argv) {
             reseed_key_state(event_fd_list[efl_idx],
               event_key_state_list[efl_idx]);
             event_ignoring_dropped_list[efl_idx] = true;
+            /*
+             * The key presses that completed the combo might be among the lost
+             * events, and held keys do not necessarily repeat.
+             */
+            check_panic_combo();
           } else if (ie_buf[ie_idx].code == SYN_REPORT) {
             event_ignoring_dropped_list[efl_idx] = false;
           }
@@ -1422,7 +1427,7 @@ netlink_done:
     }
     if (inotify_fd > -1
       && pollfd_list[inotify_fd_poll_idx].revents & POLLIN) {
-      char inbuf[4096];
+      _Alignas(struct inotify_event) char inbuf[4096];
       char *hotplug_path = NULL;
       size_t hotplug_path_len = 0;
       ssize_t inlen = 0;
@@ -1431,7 +1436,7 @@ netlink_done:
       while ((inlen = read(inotify_fd, inbuf, sizeof(inbuf))) > 0) {
         char *in_ptr = inbuf;
         while (in_ptr < inbuf + inlen) {
-          /* Kernel will only provide properly aligned events. */
+          /* inbuf is aligned, and the kernel pads events to keep them so. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-align"
           struct inotify_event *iev = (struct inotify_event *)in_ptr;
