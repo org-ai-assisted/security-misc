@@ -550,7 +550,13 @@ trykill:
   syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
     reboot_cmd, NULL);
   if (reboot_cmd == LINUX_REBOOT_CMD_KEXEC) {
-    /* No kernel is loaded. Reboot instead, like systemd does. */
+    /*
+     * The kexec was refused, for example because no kernel is loaded. Reboot
+     * instead, like systemd does:
+     * "If we are still running, then the kexec can't have worked, let's fall through"
+     * "cmd = RB_AUTOBOOT;"
+     * -- https://github.com/systemd/systemd/blob/70bae7648f2c18010187c9cf20093155eaa26029/src/shutdown/shutdown.c#L646-L654
+     */
     syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
       LINUX_REBOOT_CMD_RESTART, NULL);
   }
