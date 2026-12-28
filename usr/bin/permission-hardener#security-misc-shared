@@ -755,6 +755,18 @@ To compare the current and previous permission modes, install 'meld' (or preferr
     meld ${store_dir}/existing_mode/statoverride ${store_dir}/new_mode/statoverride"
 }
 
+## An unreadable database must not look like one without overrides.
+list_statoverrides() {
+  local return_code
+  return_code=0
+  dpkg-statoverride "$@" --list || return_code="$?"
+  ## Exit code 1 means that there are no overrides.
+  if [ "${return_code}" = '1' ]; then
+    return 0
+  fi
+  return "${return_code}"
+}
+
 undo_policy_for_file() {
   local undo_file state_idx state_file_item did_undo \
     undo_all verbose orig_main_statoverride_db orig_new_statoverride_db \
@@ -782,9 +794,9 @@ undo_policy_for_file() {
     fi
 
     if [ "${state_file_item}" = "${undo_file}" ]; then
-      orig_main_statoverride_db="$(dpkg-statoverride --list)" || true
+      orig_main_statoverride_db="$(list_statoverrides)"
       # shellcheck disable=SC2086
-      orig_new_statoverride_db="$(dpkg-statoverride ${dpkg_admindir_parameter_new_mode} --list)" || true
+      orig_new_statoverride_db="$(list_statoverrides ${dpkg_admindir_parameter_new_mode})"
 
       if [[ "${orig_main_statoverride_db}"$'\n' \
         =~ [[:space:]]"${undo_file}"$'\n' ]]; then
@@ -1083,8 +1095,7 @@ case "${1:-}" in
     reset_global_vars
 
     printf '%s\n' '--- BEGIN Master dpkg-statoverride database ---'
-    ## Fails when there are no overrides.
-    { dpkg-statoverride --list || true; } | NO_COLOR=1 stcat
+    list_statoverrides | NO_COLOR=1 stcat
     printf '%s\n' '---   END Master dpkg-statoverride database ---'
 
     printf '%s\n' '--- BEGIN Raw policy configuration ---'

@@ -1322,24 +1322,7 @@ static void hw_monitor(int argc, char **argv) {
 
         if (strncmp(tmpbuf, "DEVNAME=", strlen("DEVNAME=")) == 0) {
           if (device_removed || device_changed) {
-            char *rem_devname_line = NULL;
-            char *rem_dev_name = NULL;
-
-            /*
-             * No memory allocation retry loop, Linux's overcommit features and
-             * OOM killer would make it pointless.
-             */
-            rem_devname_line = safe_calloc(1, strlen(tmpbuf) + 1);
-
-            memcpy(rem_devname_line, tmpbuf, strlen(tmpbuf) + 1);
-            /* returns DEVNAME */
-            rem_dev_name = strtok(rem_devname_line, "=");
-            /* returns the actual device name */
-            rem_dev_name = strtok(NULL, "=");
-            if (rem_dev_name == NULL) {
-              free(rem_devname_line);
-              goto next_str;
-            }
+            const char *rem_dev_name = tmpbuf + strlen("DEVNAME=");
 
             if (device_changed && strncmp(rem_dev_name, "sr", 2) != 0) {
               if (debug_mode) {
@@ -1348,7 +1331,6 @@ static void hw_monitor(int argc, char **argv) {
                 print(fd_stderr,
                   "' because ACTION=change and device name does not start with 'sr'\n");
               }
-              free(rem_devname_line);
               goto next_str;
             }
 
@@ -1359,7 +1341,6 @@ static void hw_monitor(int argc, char **argv) {
                 print(fd_stderr,
                   "' because ACTION=change but DISK_MEDIA_CHANGE=1 was not received\n");
               }
-              free(rem_devname_line);
               goto next_str;
             }
 
@@ -1407,8 +1388,6 @@ static void hw_monitor(int argc, char **argv) {
                 }
               }
             }
-
-            free(rem_devname_line);
           }
         }
 

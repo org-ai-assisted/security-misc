@@ -351,8 +351,15 @@ folder_is_absent() {
       return 1
    fi
    while [ ! -e "${ancestor}" ] && [ ! -L "${ancestor}" ]; do
-      ancestor="${ancestor%/*}"
-      [ -n "${ancestor}" ] || ancestor='/'
+      case "${ancestor}" in
+         */*)
+            ancestor="${ancestor%/*}"
+            [ -n "${ancestor}" ] || ancestor='/'
+            ;;
+         *)
+            ancestor='.'
+            ;;
+      esac
    done
    [ -x "${ancestor}" ]
 }
