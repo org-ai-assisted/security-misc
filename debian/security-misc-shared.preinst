@@ -205,7 +205,10 @@ fi
 
 true "INFO: debhelper beginning here."
 
+## config-package-dev snippets pipe into 'grep -q', which 'pipefail' breaks.
+set +o pipefail
 #DEBHELPER#
+set -o pipefail
 
 true "INFO: Done with debhelper."
 
