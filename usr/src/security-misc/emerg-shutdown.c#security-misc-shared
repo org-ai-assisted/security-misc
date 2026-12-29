@@ -119,6 +119,7 @@ static bool *event_ignoring_dropped_list = NULL;
 
 static int netlink_socket_fd = -1;
 static int inotify_fd = -1;
+static int dev_watch = -1;
 
 static struct pollfd *pollfd_list = NULL;
 static size_t pollfd_list_len = 0;
@@ -794,6 +795,19 @@ static void enumerate_input_devices(bool die_on_query_error) {
   closedir(input_dir);
 }
 
+/*
+ * Watches /dev/input for new input devices. The kernel creates this directory
+ * with the first input device and removes it with the last one, so it may be
+ * missing. The watch on /dev then reports when it appears.
+ */
+static void watch_input_dir(void) {
+  if (inotify_add_watch(inotify_fd, "/dev/input", IN_CREATE) < 0
+    && errno != ENOENT) {
+    print(fd_stderr,
+      "Could not watch /dev/input, will not recognize hotplugged input devices!\n");
+  }
+}
+
 /* Returns true if the panic key combo has been pressed. */
 static bool panic_combo_satisfied(void) {
   size_t efl_idx = 0;
@@ -1118,13 +1132,16 @@ static void hw_monitor(int argc, char **argv) {
   if (inotify_fd < 0) {
     print(fd_stderr,
       "Could not open inotify watcher, will not recognize hotplugged input devices!\n");
-  } else if (inotify_add_watch(inotify_fd, "/dev/input", IN_CREATE) < 0) {
-    print(fd_stderr,
-      "Could not watch /dev/input, will not recognize hotplugged input devices!\n");
-    close(inotify_fd);
-    inotify_fd = -1;
-  } else if (debug_mode) {
-    print(fd_stderr, "DEBUG: Watching /dev/input for hotplugged keyboards\n");
+  } else {
+    dev_watch = inotify_add_watch(inotify_fd, "/dev", IN_CREATE | IN_ONLYDIR);
+    if (dev_watch < 0) {
+      print(fd_stderr,
+        "Could not watch /dev, will not recognize a new /dev/input directory!\n");
+    }
+    watch_input_dir();
+    if (debug_mode) {
+      print(fd_stderr, "DEBUG: Watching /dev/input for hotplugged keyboards\n");
+    }
   }
 
   enumerate_input_devices(true);
@@ -1432,7 +1449,11 @@ netlink_done:
           if (iev->mask & IN_Q_OVERFLOW) {
             rescan = true;
           }
-          if ((iev->mask & IN_CREATE) && iev->len > 0
+          if (iev->wd == dev_watch) {
+            if (iev->len > 0 && strcmp(iev->name, "input") == 0) {
+              rescan = true;
+            }
+          } else if ((iev->mask & IN_CREATE) && iev->len > 0
             && strncmp(iev->name, "event", strlen("event")) == 0) {
             /*
              * 11 == strlen("/dev/input/"), terminating NUL is accounted for
@@ -1454,6 +1475,8 @@ netlink_done:
       }
 
       if (rescan) {
+        /* Watch first, so that no device is missed in between. */
+        watch_input_dir();
         enumerate_input_devices(false);
         input_devs_changed = true;
       }
