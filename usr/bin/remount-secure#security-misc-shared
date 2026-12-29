@@ -708,7 +708,7 @@ set_level() {
       "${output_command[@]}" "WARNING: another drop-in overrides this! The effective configured level is '${remount_secure_effective_level}', not '${level}'." >&2
    fi
 
-   "${output_command[@]}" "INFO: A reboot is required for the change to take full effect. Until then, only '/run/user/UID' of new logins uses the new level."
+   "${output_command[@]}" "INFO: A reboot is required for the change to take full effect. New logins may use the new level for '/run/user/UID' before that."
 }
 
 read_config() {
