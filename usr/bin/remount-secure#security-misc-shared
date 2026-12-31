@@ -614,7 +614,7 @@ _home() {
 
    ## /home can already have the options from the mount on /rw/home. Record it as
    ## done, or the next run undoes it when the user relaxed /home meanwhile.
-   if [ "${option_check}" = "false" ] && [ -e "${remount_secure_runtime_dir}/_rw_home" ]; then
+   if [ "${option_check}" = "false" ] && [ -d "${mount_folder}" ] && [ -e "${remount_secure_runtime_dir}/_rw_home" ]; then
       touch "${remount_secure_runtime_dir}/_home"
    fi
 }
