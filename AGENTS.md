@@ -35,7 +35,7 @@ point at security-misc (NOT dist-ai); from THIS checkout run
 - `security-misc-tests-fuzz-dbus` - dfuzzer fuzz of fm-shim-backend's FileManager1 D-Bus
   surface.
 - `security-misc-tests-root` - real-root tests: permission-hardener config parsing,
-  emerg-shutdown keyboard hotplug (runs in the OVH sandbox and the reusable
+  what a non-root account can still execute after remount-secure, emerg-shutdown keyboard hotplug (runs in the OVH sandbox and the reusable
   workflow's bare-runner root lane).
 - `security-misc-tests-e2e` - hard-gating scan of the production SSH servers.
 

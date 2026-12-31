@@ -601,6 +601,25 @@ _home() {
    remount_secure
 }
 
+## In Qubes, /home is a bind mount of /rw/home. Mount options belong to a mount,
+## not to a folder. Without this, programs in /home can be started via /rw/home.
+##
+## The rest of /rw is left as is. Only root can write there, which is out of
+## scope (threat model C). /rw/config and /rw/usrlocal must stay executable.
+_rw_home() {
+   if [ ! -f "${remount_secure_qubes_marker}" ]; then
+      ## Skip under non-qubes.
+      return 0
+   fi
+   if [ -n "${NEWROOT}" ]; then
+      return 0
+   fi
+
+   mount_folder="/rw/home"
+   intended_mount_options="nosuid,nodev${home_noexec_maybe}"
+   remount_secure
+}
+
 _root() {
    mount_folder="${NEWROOT}/root"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
@@ -788,6 +807,7 @@ main() {
       _var
       _usr
       _home
+      _rw_home
       _root
       _srv
       _media
