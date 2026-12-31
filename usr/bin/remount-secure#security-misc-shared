@@ -606,7 +606,12 @@ _home() {
    ## - Before /home, because mount(2) adds the options after that. The mount on
    ##   /home would stay without them.
    ## - From here, so that a drop-in that overrides '_home' replaces both.
-   _rw_home
+   ## - Not if only /home is done, as after an upgrade from a version without
+   ##   '_rw_home'. The new mount would replace the options of /home. The next
+   ##   boot or '--force' does both.
+   if [ "${option_check}" = "true" ] || [ "${option_force}" = "true" ] || [ ! -e "${remount_secure_runtime_dir}/_home" ]; then
+      _rw_home
+   fi
 
    mount_folder="${NEWROOT}/home"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
