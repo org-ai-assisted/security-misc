@@ -296,7 +296,8 @@ remount_secure() {
    ## example status_file_full_path:
    ## /run/remount-secure/_home
 
-   old_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
+   ## When mounts are stacked, only the last one is in effect.
+   old_mount_options="$(findmnt --noheadings --first-only --direction backward --output options -- "${mount_folder}")" || true
    ## example old_mount_options:
    ## rw,nosuid,nodev,relatime,discard
 
@@ -334,7 +335,7 @@ remount_secure() {
       mount --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
-   new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
+   new_mount_options="$(findmnt --noheadings --first-only --direction backward --output options -- "${mount_folder}")" || true
    "${output_command[@]}" "INFO: '${mount_folder}' new_mount_options: '${new_mount_options}'"
 
    touch "${status_file_full_path}"
@@ -599,13 +600,17 @@ _home() {
    mount_folder="${NEWROOT}/home"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
    remount_secure
+   ## Called from here, so that a drop-in that overrides '_home' replaces both. A
+   ## mount on /rw/home also lands on /home and would undo the override.
+   _rw_home
 }
 
 ## In Qubes, /home is a bind mount of /rw/home. Mount options belong to a mount,
 ## not to a folder. Without this, programs in /home can be started via /rw/home.
 ##
 ## The rest of /rw is left as is. Only root can write there, which is out of
-## scope (threat model C). /rw/config and /rw/usrlocal must stay executable.
+## scope (threat model C), unless the administrator adds a bind-dir that belongs
+## to an account. /rw/config and /rw/usrlocal must stay executable.
 _rw_home() {
    if [ ! -f "${remount_secure_qubes_marker}" ]; then
       ## Skip under non-qubes.
@@ -807,7 +812,6 @@ main() {
       _var
       _usr
       _home
-      _rw_home
       _root
       _srv
       _media
