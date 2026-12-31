@@ -111,7 +111,6 @@ usr/lib/systemd/user/fm-shim.service#security-misc-shared => /usr/lib/systemd/us
 usr/lib/systemd/user/usbguard-notifier.service.d/30_security-misc.conf#security-misc-shared => /usr/lib/systemd/user/usbguard-notifier.service.d/30_security-misc.conf
 usr/lib/tmpfiles.d/30_security-misc-ensure-shutdown.conf#security-misc-shared => /usr/lib/tmpfiles.d/30_security-misc-ensure-shutdown.conf
 usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf#security-misc-shared => /usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf
-usr/libexec/security-misc/askpass#security-misc-shared => /usr/libexec/security-misc/askpass
 usr/libexec/security-misc/block-unsafe-logins#security-misc-shared => /usr/libexec/security-misc/block-unsafe-logins
 usr/libexec/security-misc/build-emerg-shutdown#security-misc-shared => /usr/libexec/security-misc/build-emerg-shutdown
 usr/libexec/security-misc/build-fm-shim-backend#security-misc-shared => /usr/libexec/security-misc/build-fm-shim-backend

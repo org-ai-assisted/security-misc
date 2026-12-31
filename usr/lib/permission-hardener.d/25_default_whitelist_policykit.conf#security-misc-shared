@@ -8,7 +8,6 @@
 
 ## user-sysmaint-split hardens this further.
 /usr/bin/pkexec exactwhitelist
-/usr/bin/pkexec.security-misc-orig exactwhitelist
 
 ## Required for PolicyKit (Polkit) to function.
 ##

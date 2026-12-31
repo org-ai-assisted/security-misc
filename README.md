@@ -817,19 +817,6 @@ See:
 - https://forums.whonix.org/t/disable-suid-binaries/7706
 - https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener
 
-### Access rights relaxations
-
-This is not enabled yet because hidepid is not enabled by default.
-
-Calls to `pkexec` are redirected to `lxqt-sudo` because `pkexec` is
-incompatible with `hidepid=2`.
-
-See:
-
-- `/usr/bin/pkexec.security-misc`
-- https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=860040
-- https://forums.whonix.org/t/cannot-use-pkexec/8129
-
 ## Emergency shutdown
 
 - Forcibly powers off the system if the drive the system booted from is
@@ -1044,10 +1031,6 @@ See: `/usr/lib/systemd/system-preset/50-security-misc.preset`
 
 - Set `dracut` `reproducible=yes` setting.
   `/etc/dracut.conf.d/30-security-misc.conf`
-
-- A custom `askpass` helper provides a GUI password prompt via `yad` for
-  superuser actions.
-  `/usr/libexec/security-misc/askpass`
 
 - A helper script checks whether a USB controller is present on the system,
   used as a conditional for USBGuard services.
