@@ -10,3 +10,8 @@
 ## https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation#umask_hardening
 Defaults umask_override
 Defaults umask=0022
+
+## sudoedit stores its temporary file in the /var/tmp of the calling user. In a
+## new PAM session, pam_namespace shows the editor another /var/tmp, so the file
+## is missing and the changes are lost. The editor runs as the calling user.
+Defaults!sudoedit !pam_session
