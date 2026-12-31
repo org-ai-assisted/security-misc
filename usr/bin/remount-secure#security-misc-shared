@@ -296,8 +296,9 @@ remount_secure() {
    ## example status_file_full_path:
    ## /run/remount-secure/_home
 
-   ## When mounts are stacked, only the last one is in effect. Exception: an older
-   ## mount that root moved on top (threat model C: out of scope).
+   ## When mounts are stacked, only the last one is in effect. Exceptions, both made
+   ## by root (threat model C: out of scope): an older mount moved on top, and one
+   ## more bind mount of a folder on itself.
    ## '--mountpoint', because a plain path also matches the source of a mount.
    old_mount_options="$(findmnt --noheadings --first-only --direction backward --output options --mountpoint "${mount_folder}")" || true
    ## example old_mount_options:
@@ -329,8 +330,10 @@ remount_secure() {
 
    if findmnt --noheadings --mountpoint "${mount_folder}" >/dev/null ; then
       "${output_command[@]}" "INFO: '${mount_folder}' already mounted, therefore using remount."
-      "${output_command[@]}" "INFO: Executing: mount --options remount,${intended_mount_options} ${mount_folder}"
-      mount --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
+      "${output_command[@]}" "INFO: Executing: mount --options remount,${intended_mount_options} --target ${mount_folder}"
+      ## '--target', because a plain path also matches a source in /etc/fstab. In
+      ## Qubes, /rw/home is the source of /home there.
+      mount --options "remount,${intended_mount_options}" --target "${mount_folder}" || exit_code=100
    else
       "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
       "${output_command[@]}" "INFO: Executing: mount --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
@@ -608,6 +611,12 @@ _home() {
    mount_folder="${NEWROOT}/home"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
    remount_secure
+
+   ## /home can already have the options from the mount on /rw/home. Record it as
+   ## done, or the next run undoes it when the user relaxed /home meanwhile.
+   if [ "${option_check}" = "false" ] && [ -e "${remount_secure_runtime_dir}/_rw_home" ]; then
+      touch "${remount_secure_runtime_dir}/_home"
+   fi
 }
 
 ## In Qubes, /home is a bind mount of /rw/home. Mount options belong to a mount,
