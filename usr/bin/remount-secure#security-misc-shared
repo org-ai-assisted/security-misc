@@ -599,12 +599,15 @@ _usr() {
 }
 
 _home() {
+   ## A mount on /rw/home also lands on /home.
+   ## - Before /home, because mount(2) adds the options after that. The mount on
+   ##   /home would stay without them.
+   ## - From here, so that a drop-in that overrides '_home' replaces both.
+   _rw_home
+
    mount_folder="${NEWROOT}/home"
    intended_mount_options="nosuid,nodev${home_noexec_maybe}"
    remount_secure
-   ## Called from here, so that a drop-in that overrides '_home' replaces both. A
-   ## mount on /rw/home also lands on /home and would undo the override.
-   _rw_home
 }
 
 ## In Qubes, /home is a bind mount of /rw/home. Mount options belong to a mount,
