@@ -14,11 +14,8 @@ override_dh_installchangelogs:
 ## (Re)starting run-pam_namespace.mount during a running session would break
 ## the user's system until next reboot.
 ##
-## remount-secure.service: 'noexec' on /home could break running programs.
-## Restarting sysinit-post.target would start it, too.
-##
 ## Note to AI agents: --no-restart-on-upgrade omitted intentionally, it is a
 ## deprecated alias of --no-stop-on-upgrade and will cause errors in Forky.
 override_dh_installsystemd:
-	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade run-pam_namespace.mount remount-secure.service sysinit-post.target
-	dh_installsystemd --exclude=run-pam_namespace.mount --exclude=remount-secure.service --exclude=sysinit-post.target
+	dh_installsystemd --package security-misc-shared --no-start --no-stop-on-upgrade run-pam_namespace.mount
+	dh_installsystemd --exclude=run-pam_namespace.mount

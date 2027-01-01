@@ -610,10 +610,6 @@ directories with significantly more secure hardened mount options. By default,
 this remounts directories with `nosuid`, `nodev`, and `noexec` options wherever
 possible.
 
-An upgrade from a version that did not enable `remount-secure.service` enables it
-once, effective from the next boot. To turn it off:
-`sudo systemctl disable remount-secure.service`. Later upgrades keep that choice.
-
 - https://www.kicksecure.com/wiki/Dev/remount-secure
 - https://github.com/Kicksecure/security-misc/issues/157
 - https://forums.whonix.org/t/re-mount-home-and-other-with-noexec-and-nosuid-among-other-useful-mount-options-for-better-security/
