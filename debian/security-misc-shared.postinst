@@ -226,7 +226,6 @@ true "INFO: debhelper beginning here."
 
 true "INFO: Done with debhelper."
 
-## After debhelper, which would otherwise start the service during the upgrade.
 if [ "$1" = "configure" ]; then
    /usr/libexec/security-misc/enable-remount-secure-once || \
       printf '%s\n' "${DPKG_MAINTSCRIPT_PACKAGE} ${DPKG_MAINTSCRIPT_NAME} ERROR: Could not enable remount-secure.service." >&2

@@ -38,7 +38,8 @@ unit_state() {
 }
 
 state_before="$(unit_state)"
-if [ "${state_before}" != 'masked' ]; then
+## Also 'masked-runtime'. 'preset' fails on a masked unit.
+if [[ "${state_before}" != masked* ]]; then
   systemctl --root="${root_dir:-/}" --preset-mode=enable-only preset "${unit}"
 fi
 
