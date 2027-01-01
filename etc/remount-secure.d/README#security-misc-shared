@@ -17,6 +17,10 @@ value between 0 and 3 inclusive.
    /home.
 3: Additionally remount /home with the noexec option. (This is the default.)
 
+The level is applied at boot by remount-secure.service. To enable it:
+
+  sudo systemctl enable --now remount-secure.service
+
 If you wish to disable remount-secure for a single boot, add 'noremountsecure'
 to the kernel command line in GRUB during bootup.
 

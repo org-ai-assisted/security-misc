@@ -26,6 +26,22 @@
 ## https://www.kicksecure.com/wiki/Dev/remount-secure
 ## https://forums.whonix.org/t/re-mount-home-and-other-with-noexec-and-nosuid-among-other-useful-mount-options-for-better-security/7707
 
+## Mount namespaces: why '--apply' refuses to run from 'sudo'.
+## - pam_namespace gives each login, including each 'sudo', its own view of the
+##   mounts (mount namespace).
+## - Mount options changed there apply to that view only. The rest of the system
+##   keeps the old ones, and the view is gone when the command ends.
+## - The markers in /run/remount-secure are shared by the whole system. Written from
+##   such a view, they make remount-secure.service skip every folder and succeed
+##   without protecting anything, until the next boot.
+## - systemd starts remount-secure.service in the view of the system. Therefore:
+##   sudo systemctl enable --now remount-secure.service
+## - Logins that exist already keep their view until the next login or boot.
+## - '--check' only reads. It reads the mount table of PID 1, the one of the system,
+##   and is therefore correct in every view.
+## - '--runtime-dir-uid' is meant for the view it is started in: a PAM hook runs it
+##   for the login.
+
 ## style-ok: no-has - may run in dracut without helper-scripts
 
 ## Mount helper functions (_boot, _sys, _usr, ...) are invoked indirectly via
@@ -85,12 +101,57 @@ init() {
    #env || true
 }
 
+usage_error() {
+   printf '%s\n' "$0: ERROR: ${1}
+
+Usage: one of
+  remount-secure --check [LEVEL]
+    Compare the mount options of the system with the policy. Changes nothing.
+  remount-secure --apply [--force] [LEVEL]
+    Set the mount options. Used by remount-secure.service.
+  remount-secure --runtime-dir-uid UID [LEVEL]
+    Set the mount options of /run/user/UID in the current mount namespace.
+  remount-secure --set-level LEVEL
+    Save the level for the next boot.
+  remount-secure --print-config-level
+  remount-secure --print-effective-level
+
+LEVEL is 0, 1, 2 or 3.
+
+To protect the system now and at every boot, run:
+  sudo systemctl enable --now remount-secure.service" >&2
+   exit 1
+}
+
 require_root_maybe() {
-   if [ "${option_check}" = "false" ] \
-      && [ "${running_as_root}" = 'false' ]; then
-      "${output_command[@]}" "ERROR: must be run as root unless using --check! sudo $0"
-      exit 1
+   if [ "${option_check}" = "true" ] || [ "${running_as_root}" = 'true' ]; then
+      return 0
    fi
+   if [ "${app_mode_str}" = '--apply' ]; then
+      ## Not 'sudo remount-secure --apply': see 'Mount namespaces' above.
+      printf '%s\n' "$0: ERROR: --apply must be run as root, by systemd. To protect the system now and at every boot, run:
+  sudo systemctl enable --now remount-secure.service" >&2
+   else
+      printf '%s\n' "$0: ERROR: ${app_mode_str} must be run as root, for example with 'sudo'." >&2
+   fi
+   exit 1
+}
+
+## See 'Mount namespaces' above. Before the first marker is written.
+require_system_mount_namespace() {
+   if [ "${app_mode_str}" != '--apply' ]; then
+      return 0
+   fi
+   ## Also false if the namespace of PID 1 cannot be read.
+   if [ "/proc/self/ns/mnt" -ef "${remount_secure_system_mount_namespace}" ]; then
+      return 0
+   fi
+   printf '%s\n' "$0: ERROR: Nothing was changed. This command does not run in the mount namespace of the system. That is normal for 'sudo': it gets its own view of the mounts, so the protection would apply to this command only and end with it.
+To protect the system now and at every boot, run:
+  sudo systemctl enable --now remount-secure.service
+To use other options once, for example --force, run:
+  sudo systemd-run --pipe --wait remount-secure --apply --force" >&2
+   exit 1
 }
 
 level_to_mount_options() {
@@ -138,7 +199,6 @@ parse_options() {
    do
       case ${1:-} in
          0|1|2|3)
-            set_app_mode_str 'applying/checking settings'
             if [ -n "${level_requested}" ]; then
                "${output_command[@]}" "ERROR: only one level may be given." >&2
                exit 1
@@ -146,20 +206,23 @@ parse_options() {
             level_requested="${1}"
             shift
             ;;
+         --apply)
+            set_app_mode_str "${1}"
+            shift
+            ;;
          --check)
-            set_app_mode_str 'applying/checking settings'
+            set_app_mode_str "${1}"
             "${output_command[@]}" "INFO: --check (audit only)"
             option_check=true
             shift
             ;;
          --force)
-            set_app_mode_str 'applying/checking settings'
             "${output_command[@]}" "INFO: --force"
             option_force=true
             shift
             ;;
          --runtime-dir-uid)
-            set_app_mode_str 'applying/checking settings'
+            set_app_mode_str "${1}"
             if [ -n "${target_runtime_dir_uid}" ]; then
                "${output_command[@]}" "ERROR: --runtime-dir-uid was specified more than once!" >&2
                exit 1
@@ -219,6 +282,20 @@ parse_options() {
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
    [[ -v most_noexec_maybe ]] || most_noexec_maybe=""
 
+   case "${app_mode_str}" in
+      '')
+         usage_error "No action given."
+         ;;
+      --apply|--check|--runtime-dir-uid)
+         ;;
+      *)
+         if [ -n "${level_requested}" ] || [ "${option_force}" = 'true' ]; then
+            "${output_command[@]}" "ERROR: ${app_mode_str} and a separate level or --force are mutually exclusive." >&2
+            exit 1
+         fi
+         ;;
+   esac
+
    if [ "${app_mode_str}" = '--set-level' ]; then
       ## No further option parsing needed.
       return 0
@@ -236,7 +313,7 @@ parse_options() {
       exit 0
    fi
 
-   ## Must be applying or checking settings.
+   ## Must be --apply, --check or --runtime-dir-uid.
    if [ -n "${level_requested}" ]; then
      level_to_mount_options "${level_requested}"
    else
@@ -271,6 +348,15 @@ preparation() {
 
    if [ "${option_check}" = "false" ]; then
       mkdir --parents -- "${remount_secure_runtime_dir}"
+      return 0
+   fi
+
+   ## Not a DEVIATION: nothing is known about the mounts.
+   if ! [ -r "${remount_secure_mounts_file}" ]; then
+      printf '%s\n' "$0: ERROR: Cannot check the mount options of the system, because '${remount_secure_mounts_file}' is not readable. Try one of:
+  sudo remount-secure --check
+  leaprun remount-secure-check" >&2
+      exit 1
    fi
 }
 
@@ -279,6 +365,8 @@ remount_secure() {
    ## remount-secure must behave identically from an end-user's perspective
    ## whether directory polyinstantiation is enabled or disabled, to ensure
    ## disabling polyinstantiation remains fully supported.
+   ## 'require_system_mount_namespace' refuses instead of reaching into another
+   ## mount namespace.
 
    if [ "${option_check}" = "true" ]; then
       audit_mount_options
@@ -383,14 +471,7 @@ audit_mount_options() {
    ## Can't use mountpoint, requires path traversal and this must work as
    ## non-root.
    ##
-   ## Therefore, parsing /proc/mounts directly.
-
-   if ! [ -r "${remount_secure_mounts_file}" ]; then
-      "${output_command[@]}" "DEVIATION: '${mount_folder}' unable to read '${remount_secure_mounts_file}'"
-      deviation_count=$((deviation_count + 1))
-      [ "${exit_code}" != '0' ] || exit_code=1
-      return 0
-   fi
+   ## Therefore, parsing the mount table directly.
 
    ## When mounts are stacked, the last matching line is the one in effect.
    live_options=''
@@ -717,7 +798,9 @@ remount_secure_initramfs_dir="${remount_secure_initramfs_dir:-/run/initramfs}"
 remount_secure_qubes_rpc_dir="${remount_secure_qubes_rpc_dir:-/run/qubes-rpc}"
 remount_secure_qubes_marker="${remount_secure_qubes_marker:-/usr/share/qubes/marker-vm}"
 remount_secure_user_runtime_dir_base="${remount_secure_user_runtime_dir_base:-/run/user}"
-remount_secure_mounts_file="${remount_secure_mounts_file:-/proc/mounts}"
+## PID 1: the mounts of the system. /proc/mounts would be those of the caller.
+remount_secure_mounts_file="${remount_secure_mounts_file:-/proc/1/mounts}"
+remount_secure_system_mount_namespace="${remount_secure_system_mount_namespace:-/proc/1/ns/mnt}"
 remount_secure_effective_level=''
 
 set_level() {
@@ -801,6 +884,7 @@ main() {
    init
    parse_options "$@"
    require_root_maybe
+   require_system_mount_namespace
    preparation
 
    if [ -n "${set_level_requested}" ]; then

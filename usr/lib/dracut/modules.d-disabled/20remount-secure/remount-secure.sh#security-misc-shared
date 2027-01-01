@@ -8,7 +8,7 @@
 ## Remounts directories with more secure mount options during early boot.
 
 remount_hook() {
-   if ! remount-secure; then
+   if ! remount-secure --apply; then
       warn "$0: ERROR: 'remount-secure' failed."
       return 1
    fi
