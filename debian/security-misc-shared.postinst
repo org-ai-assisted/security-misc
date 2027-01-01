@@ -226,6 +226,7 @@ true "INFO: debhelper beginning here."
 
 true "INFO: Done with debhelper."
 
+## After debhelper, which unmasks units that an earlier removal of the package masked.
 if [ "$1" = "configure" ]; then
    /usr/libexec/security-misc/enable-remount-secure-once || \
       printf '%s\n' "${DPKG_MAINTSCRIPT_PACKAGE} ${DPKG_MAINTSCRIPT_NAME} ERROR: Could not enable remount-secure.service." >&2
