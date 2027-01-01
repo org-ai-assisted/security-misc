@@ -222,15 +222,18 @@ fi
 
 true "INFO: debhelper beginning here."
 
+## Versions up to 54.3-1 disabled remount-secure.service by preset. Forget that, so that
+## debhelper applies the current preset, as on a first installation.
+if [ "$1" = "configure" ] && dpkg --compare-versions "${2:-}" le-nl "3:54.3-1" && \
+   ! deb-systemd-helper --quiet was-enabled remount-secure.service; then
+   deb-systemd-helper purge remount-secure.service || true
+   printf '%s\n' "${DPKG_MAINTSCRIPT_PACKAGE}: INFO: remount-secure.service is now on by default, from the next boot on. \
+Programs in /home can then not be started directly. To turn it off: sudo systemctl disable remount-secure.service"
+fi
+
 #DEBHELPER#
 
 true "INFO: Done with debhelper."
-
-## After debhelper, which unmasks units that an earlier removal of the package masked.
-if [ "$1" = "configure" ]; then
-   /usr/libexec/security-misc/enable-remount-secure-once || \
-      printf '%s\n' "${DPKG_MAINTSCRIPT_PACKAGE} ${DPKG_MAINTSCRIPT_NAME} ERROR: Could not enable remount-secure.service." >&2
-fi
 
 permission_hardening_legacy_config_folder
 

@@ -120,7 +120,6 @@ usr/libexec/security-misc/compile-fm-shim-backend#security-misc-shared => /usr/l
 usr/libexec/security-misc/disable-kernel-module-loading#security-misc-shared => /usr/libexec/security-misc/disable-kernel-module-loading
 usr/libexec/security-misc/echo-path#security-misc-shared => /usr/libexec/security-misc/echo-path
 usr/libexec/security-misc/emerg-shutdown#security-misc-shared => /usr/libexec/security-misc/emerg-shutdown
-usr/libexec/security-misc/enable-remount-secure-once#security-misc-shared => /usr/libexec/security-misc/enable-remount-secure-once
 usr/libexec/security-misc/hide-hardware-info#security-misc-shared => /usr/libexec/security-misc/hide-hardware-info
 usr/libexec/security-misc/kill-vboxdrmclient-on-shutdown#security-misc-shared => /usr/libexec/security-misc/kill-vboxdrmclient-on-shutdown
 usr/libexec/security-misc/mmap-rnd-bits#security-misc-shared => /usr/libexec/security-misc/mmap-rnd-bits
