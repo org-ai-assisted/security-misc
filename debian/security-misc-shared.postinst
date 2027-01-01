@@ -220,10 +220,13 @@ fi
 ## dh_installsystemd and dh_installtmpfiles will handle that for us. If they
 ## don't, figure out why and fix it. Do NOT reintroduce manual setup here.
 ##
-## Same for remount-secure.service: the preset file is all there is. Debian applies
-## a preset only when a package first installs the unit, so an upgrade leaves the unit
-## disabled where it was disabled. This is intended. Do NOT add code here or in
-## debian/rules to enable it on upgrade or to delay its start.
+## Same for remount-secure.service: the preset file is all there is. An upgrade leaves
+## the unit disabled where it was disabled. This is intended. Do NOT add code here or
+## in debian/rules to enable it on upgrade or to delay its start.
+##
+## deb-systemd-helper applies a preset only when a package first installs the unit:
+## "We use 'systemctl preset' on the initial installation only."
+## -- https://salsa.debian.org/debian/init-system-helpers/-/blob/0408c54116ec67d1d3e0dbd2247fcb557f52ea6a/script/deb-systemd-helper#L313
 
 true "INFO: debhelper beginning here."
 
