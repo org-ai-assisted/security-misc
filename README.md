@@ -610,9 +610,9 @@ directories with significantly more secure hardened mount options. By default,
 this remounts directories with `nosuid`, `nodev`, and `noexec` options wherever
 possible.
 
-Enable it with `sudo systemctl enable --now remount-secure.service`, then reboot
-so that it also applies to sessions that are already running. `sudo
-remount-secure --apply` refuses to run: `sudo` has its own view of the mounts, so
+It is enabled by default. If it was disabled, enable it with `sudo systemctl enable
+--now remount-secure.service`, then reboot so that it also applies to sessions that
+are already running. `sudo remount-secure --apply` refuses to run: `sudo` has its own view of the mounts, so
 it could not protect the system. `remount-secure --check` shows the mount options
 of the system.
 
