@@ -430,6 +430,8 @@ File system modules:
 
 - File Systems: Disable uncommon and legacy file systems.
 
+- Optional - NTFS (ntfs3): Disables the kernel driver for NTFS drives.
+
 - Network File Systems: Disable uncommon and legacy network file systems.
 
 Networking modules:
@@ -437,7 +439,22 @@ Networking modules:
 - Network Protocols: A wide array of uncommon and legacy network protocols and drivers
   are disabled.
 
+- Packet Modification: Disable rarely used actions of the traffic control and firewall
+  tools.
+
+- Optional - IPsec ESP: Disables a protocol that IPsec VPNs need.
+
+- Optional - PPPoE: Disables a protocol that some DSL and fiber connections need.
+
+- Optional - Kernel TLS: Disables TLS in the kernel, which the drivers of bonded and of
+  some other network cards need.
+
+- Optional - Open vSwitch: Disables a virtual network switch for virtualization hosts.
+
 Miscellaneous modules:
+
+- Optional - Kernel Crypto API for Programs (AF_ALG): Disables an interface that iwd and
+  parts of Bluetooth need.
 
 - Amateur Radios: Disabled to reduce attack surface.
 
@@ -606,12 +623,15 @@ See:
 ## Restrictive mount options
 
 A systemd service is triggered on boot to remount all sensitive partitions and
-directories with significantly more secure hardened mount options. Since this
-would require manual tuning for a given specific system, we handle it by
-creating a very solid configuration file for that very system on package
-installation.
+directories with significantly more secure hardened mount options. By default,
+this remounts directories with `nosuid`, `nodev`, and `noexec` options wherever
+possible.
 
-Not enabled by default yet. In development. Help welcome.
+It is enabled by default. If it was disabled, enable it with `sudo systemctl enable
+--now remount-secure.service`, then reboot so that it also applies to sessions that
+are already running. `sudo remount-secure --apply` refuses to run: `sudo` has its own view of the mounts, so
+it could not protect the system. `remount-secure --check` shows the mount options
+of the system.
 
 - https://www.kicksecure.com/wiki/Dev/remount-secure
 - https://github.com/Kicksecure/security-misc/issues/157
@@ -767,7 +787,7 @@ interfering with other account's temporary files and shared memory. All
 sessions for the same user see the same versions of these directories.
 
 - `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
-  `/run/pam-namespace`. These dirs have hardened mount options set to make it
+  `/run/pam_namespace`. These dirs have hardened mount options set to make it
   more difficult to bypass write-xor-execute hardening.
 - `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
   which persists across reboots.
@@ -775,10 +795,11 @@ sessions for the same user see the same versions of these directories.
 See:
 
 - `/usr/share/pam-configs/namespace-security-misc`
+- `/usr/share/pam-configs/runtime-dir-noexec-security-misc`
 - `/etc/security/namespace.d/30_security-misc.conf`
 - `/usr/libexec/security-misc/pam-namespace-init`
 - `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`
-- `/usr/lib/systemd/system/run-pam-namespace.mount`
+- `/usr/lib/systemd/system/run-pam_namespace.mount`
 - https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
 
 ### SUID / SGID removal and permission hardening
@@ -819,19 +840,6 @@ See:
 - https://forums.whonix.org/t/disable-suid-binaries/7706
 - https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener
 
-### Access rights relaxations
-
-This is not enabled yet because hidepid is not enabled by default.
-
-Calls to `pkexec` are redirected to `lxqt-sudo` because `pkexec` is
-incompatible with `hidepid=2`.
-
-See:
-
-- `/usr/bin/pkexec.security-misc`
-- https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=860040
-- https://forums.whonix.org/t/cannot-use-pkexec/8129
-
 ## Emergency shutdown
 
 - Forcibly powers off the system if the drive the system booted from is
@@ -839,7 +847,7 @@ See:
 - Forcibly powers off the system if a user-configurable "panic key sequence"
   is pressed (Ctrl+Alt+End by default).
 - Forcibly powers off the system if
-  `sudo /run/emerg-shutdown --instant-shutdown` is called.
+  `sudo /usr/bin/emerg-shutdown --instant-shutdown` is called.
 - Optional - Forcibly powers off the system if shutdown gets stuck for longer
   than a user-configurable number of seconds (30 by default). Requires tuning
   by the user to function properly, see notes in
@@ -847,11 +855,9 @@ See:
 
 A dracut module bundles the emergency shutdown binary, its systemd service,
 and configuration files into the initramfs so the panic key sequence is
-available even during early boot. A udev rule restarts the service whenever
-a keyboard is added or removed. See:
+available even during early boot. See:
 
 - `/usr/lib/dracut/modules.d/99emerg-shutdown/module-setup.sh`
-- `/usr/lib/udev/rules.d/95-emerg-shutdown.rules`
 
 ## File Manager D-Bus shim
 
@@ -998,6 +1004,26 @@ See:
 - `/etc/usbguard/IPCAccessControl.d/`
 - `/usr/lib/systemd/system/usbguard.service.d/30_security-misc.conf`
 
+## Shutdown time limits
+
+A stuck shutdown is forced to complete. Poweroff stays a poweroff, reboot stays a
+reboot, and so on.
+
+- After 2 minutes, systemd stops waiting for services. It then still kills all
+  processes, unmounts file systems and lets the RAM wipe run.
+
+- After 5 minutes, `ensure-shutdown@.service` forces the action at once, without
+  unmounting. This covers poweroff, reboot, halt and kexec. It is not used in
+  containers.
+
+Neither helps if the kernel hangs, or if the root disk hangs before shutdown is
+requested.
+
+See:
+
+- `/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf`
+- `/usr/lib/systemd/system/ensure-shutdown@.service`
+
 ## Systemd preset defaults
 
 The following services are explicitly disabled by default in the systemd
@@ -1010,23 +1036,14 @@ These can be opted-in by the user:
 - `permission-hardener.service` - Applies permission hardening at boot.
   See [permission-hardener.service](https://www.kicksecure.com/wiki/SUID_Disabler_and_Permission_Hardener#permission-hardener.service).
 
-- `remount-secure.service` - Remounts filesystems with hardened options.
-  In development. See [Remount Secure](https://www.kicksecure.com/wiki/Dev/remount-secure).
-
 - `proc-hidepid.service` - Mounts `/proc` with `hidepid=2`.
   See [hidepid](https://www.kicksecure.com/wiki/Security-misc#hidepid).
 
 - `harden-module-loading.service` - Disables kernel module loading after boot.
   [Harden Module Loading](https://www.kicksecure.com/wiki/Security-misc#Harden_Module_Loading) can cause major breakage.
 
-- `ensure-shutdown.service` - Forced shutdown watchdog.
-  In development.
-
-- `ensure-shutdown-trigger.service` - Companion trigger for forced shutdown.
-  In development.
-
 - `memlockd.service` - Memory locking daemon (used internally by `emerg-shutdown`).
-  Can be enabled if the user intents to use `memlockd.service`.
+  Can be enabled if the user intends to use `memlockd.service`.
 
 See: `/usr/lib/systemd/system-preset/50-security-misc.preset`
 
@@ -1037,10 +1054,6 @@ See: `/usr/lib/systemd/system-preset/50-security-misc.preset`
 
 - Set `dracut` `reproducible=yes` setting.
   `/etc/dracut.conf.d/30-security-misc.conf`
-
-- A custom `askpass` helper provides a GUI password prompt via `yad` for
-  superuser actions.
-  `/usr/libexec/security-misc/askpass`
 
 - A helper script checks whether a USB controller is present on the system,
   used as a conditional for USBGuard services.

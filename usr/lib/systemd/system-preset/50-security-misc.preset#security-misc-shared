@@ -7,22 +7,12 @@ disable hide-hardware-info.service
 ## Disable for now until development finished / tested.
 disable permission-hardener.service
 
-## Disable for now until development finished / tested.
-## https://github.com/Kicksecure/security-misc/pull/152
-disable remount-secure.service
-
 ## Disable due to pkexec issues.
 disable proc-hidepid.service
 
 ## Disable due to issues. See:
 ## https://github.com/Kicksecure/security-misc/issues/159
 disable harden-module-loading.service
-
-## TODO: polish, test
-## Disable due to timing difficulties. See:
-## https://github.com/systemd/systemd/issues/38261#issuecomment-3134580852
-disable ensure-shutdown.service
-disable ensure-shutdown-trigger.service
 
 ## memlockd is needed by emerg-shutdown, but the service is not, the user can
 ## enable this manually if desired.

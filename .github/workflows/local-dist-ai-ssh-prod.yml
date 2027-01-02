@@ -9,11 +9,14 @@
 ## org-ai-assisted/dist-ai, not in-tree). This is NOT the managed
 ## consumer-dist-ai-tests.yml (--core) template.
 ##
-## It runs on push to master, on a daily schedule, and on demand -- NOT on
+## It runs on push to ai, on a daily schedule, and on demand -- NOT on
 ## every pull request: a feature PR cannot change the production servers, so
 ## gating unrelated PRs on live external state would only wedge them. A failure
 ## here means a production server dropped (or never had) the security-misc SSH
 ## hardening; fix is on the host.
+##
+## The suite also compares the disabled kernel modules with the current Debian
+## kernel packages; fix is in etc/modprobe.d or in the NO_MODULE table of the test.
 ##
 ## Reusable docs:
 ## https://github.com/org-ai-assisted/developer-meta-files/blob/master/.github/workflows/reusable-dist-ai-tests.yml
@@ -22,7 +25,7 @@ name: dist-ai ssh prod
 
 on:
   push:
-    branches: [master]
+    branches: [ai]
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
@@ -36,6 +39,8 @@ concurrency:
 
 jobs:
   dist-ai-ssh-prod:
-    uses: org-ai-assisted/developer-meta-files/.github/workflows/reusable-dist-ai-tests.yml@master
+    uses: org-ai-assisted/developer-meta-files/.github/workflows/reusable-dist-ai-tests.yml@ai
     with:
       categories: '--e2e'
+      ## A scheduled run starts from the default branch.
+      component-ref: ai

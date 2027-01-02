@@ -3,8 +3,8 @@
 
 ## AI-Assisted
 
-d /run/pam-namespace/tmp-inst  0000 root root -
-d /run/pam-namespace/shm-inst  0000 root root -
+d /run/pam_namespace/tmp-inst  0000 root root -
+d /run/pam_namespace/shm-inst  0000 root root -
 d /var/tmp/tmp-inst            0000 root root -
 
 ## Don't let this directory get cleaned up, that would break login.

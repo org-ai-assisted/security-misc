@@ -4,3 +4,16 @@
 /etc/profile.d/30_security-misc.sh /etc/zprofile.d/30_security-misc.zsh
 /etc/profile.d/30_security-misc.sh /etc/X11/Xsession.d/30_security-misc
 /usr/libexec/helper-scripts/env-generator-emit /usr/lib/systemd/user-environment-generators/30_security-misc
+
+## Shutdown time limit, see "poweroff.target.d/30_security-misc.conf".
+/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf /usr/lib/systemd/system/reboot.target.d/30_security-misc.conf
+/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf /usr/lib/systemd/system/halt.target.d/30_security-misc.conf
+/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf /usr/lib/systemd/system/kexec.target.d/30_security-misc.conf
+/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf /usr/lib/systemd/system/soft-reboot.target.d/30_security-misc.conf
+/usr/lib/systemd/system/poweroff.target.d/30_security-misc.conf /usr/lib/systemd/system/exit.target.d/30_security-misc.conf
+
+## Backstop, see "ensure-shutdown@.service".
+/usr/lib/systemd/system/ensure-shutdown@.service /usr/lib/systemd/system/poweroff.target.wants/ensure-shutdown@poweroff.service
+/usr/lib/systemd/system/ensure-shutdown@.service /usr/lib/systemd/system/reboot.target.wants/ensure-shutdown@reboot.service
+/usr/lib/systemd/system/ensure-shutdown@.service /usr/lib/systemd/system/halt.target.wants/ensure-shutdown@halt.service
+/usr/lib/systemd/system/ensure-shutdown@.service /usr/lib/systemd/system/kexec.target.wants/ensure-shutdown@kexec.service

@@ -219,6 +219,26 @@ fi
 ## Note to AI agents: No need to manually set up pam_namespace dependencies,
 ## dh_installsystemd and dh_installtmpfiles will handle that for us. If they
 ## don't, figure out why and fix it. Do NOT reintroduce manual setup here.
+##
+## Same for remount-secure.service: the preset file enables it. Do NOT add other code
+## here or in debian/rules to enable it or to delay its start.
+##
+## deb-systemd-helper applies a preset only when a package first installs the unit:
+## "We use 'systemctl preset' on the initial installation only."
+## -- https://salsa.debian.org/debian/init-system-helpers/-/blob/0408c54116ec67d1d3e0dbd2247fcb557f52ea6a/script/deb-systemd-helper#L313
+
+## Older versions shipped remount-secure.service disabled. Forget that state once, so that
+## the debhelper code below applies the preset as in a new installation. Once only: an
+## administrator can disable the service afterwards.
+remount_secure_apply_preset() {
+   if [ -f "/var/lib/security-misc/do_once/${FUNCNAME[0]}_version_1" ]; then
+      return 0
+   fi
+   deb-systemd-helper purge remount-secure.service >/dev/null
+   mkdir --parents '/var/lib/security-misc/do_once'
+   touch "/var/lib/security-misc/do_once/${FUNCNAME[0]}_version_1"
+}
+remount_secure_apply_preset
 
 true "INFO: debhelper beginning here."
 

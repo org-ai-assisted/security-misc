@@ -1,0 +1,36 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+## Backstop for the time limit in "poweroff.target.d/30_security-misc.conf",
+## which ends the wait for stuck services. This one covers the kill, unmount and
+## swap steps after it. It forces the action that was requested.
+##
+## Started by poweroff, reboot, halt and kexec.target. To turn one off:
+## systemctl mask ensure-shutdown@poweroff.service
+##
+## The slowest shutdown that still completes takes about 4 minutes: 2 minutes
+## until the time limit, 90 seconds for a process that ignores SIGTERM and 30
+## seconds for a stalled sync. The rest is for unmounting and the RAM wipe.
+##
+## No instance for soft-reboot: this process would outlive it and restart the
+## healthy system later.
+##
+## https://forums.kicksecure.com/t/emerg-shutdown-not-showing-any-messages-at-shutdown-18-0-8-7-feedback/1488/12
+
+[Unit]
+Description=Force %i if shutdown gets stuck
+Documentation=https://github.com/Kicksecure/security-misc
+DefaultDependencies=no
+## Without this, a fast shutdown could go on before this unit has started.
+Before=final.target
+SurviveFinalKillSignal=yes
+ConditionVirtualization=!container
+
+[Service]
+Type=exec
+## The default slice of a template unit conflicts with shutdown.target, which
+## would keep this unit from starting.
+Slice=system.slice
+ExecStart=/run/initramfs/ensure-shutdown --ensure-shutdown=%i --timeout=300

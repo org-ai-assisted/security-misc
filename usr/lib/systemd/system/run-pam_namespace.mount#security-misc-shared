@@ -12,7 +12,10 @@ Before=umount.target
 
 [Mount]
 What=tmpfs
-Where=/run/pam-namespace
+## WARNING: Do not rename this directory pam-namespace, this would require the
+## filename to change to run-pam\x2dnamespace.mount for systemd to accept it,
+## which is hard to read and can cause parsing issues.
+Where=/run/pam_namespace
 Type=tmpfs
 Options=nosuid,nodev,noexec,mode=0000,size=50%%
 

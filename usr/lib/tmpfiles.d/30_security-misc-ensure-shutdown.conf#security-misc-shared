@@ -1,0 +1,8 @@
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+## Runs from memory, because a process running from the root file system would
+## block unmounting it. remount-secure keeps this folder executable.
+C /run/initramfs/ensure-shutdown 0700 root root - /usr/bin/emerg-shutdown

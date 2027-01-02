@@ -95,8 +95,9 @@ rm_conffile /etc/default/grub.d/40_distrust_bootloader.cfg
 rm_conffile /etc/default/grub.d/40_distrust_cpu.cfg
 rm_conffile /etc/default/grub.d/40_enable_iommu.cfg
 
-## renamed to /etc/default/grub.d/40_remount_secure.cfg
+## configured through /etc/remount-secure.d instead
 rm_conffile /etc/default/grub.d/40_remmount-secure.cfg
+rm_conffile /etc/default/grub.d/40_remount_secure.cfg
 
 ## renamed to /etc/default/grub.d/40_signed_modules.cfg
 rm_conffile /etc/default/grub.d/40_only_allow_signed_modules.cfg
