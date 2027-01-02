@@ -241,7 +241,8 @@ install zonefs /usr/bin/disabled-filesys-by-security-misc
 ##
 ## https://www.whonix.org/wiki/KVM#Shared_Folder
 ##
-## ksmbd needs "softdep", see the top of this file. To enable ksmbd, comment out both lines.
+## ksmbd needs "softdep", see the top of this file.
+## To enable ksmbd, comment out both lines and the line of cifs_arc4, which ksmbd depends on.
 ##
 #install 9p /usr/bin/disabled-netfilesys-by-security-misc
 install gfs2 /usr/bin/disabled-netfilesys-by-security-misc
@@ -260,7 +261,8 @@ install cifs_arc4 /usr/bin/disabled-netfilesys-by-security-misc
 install cifs_md4 /usr/bin/disabled-netfilesys-by-security-misc
 
 ## Network File System - Network File System (NFS):
-## nfsd needs "softdep", see the top of this file. To enable nfsd, comment out both lines.
+## nfsd needs "softdep", see the top of this file.
+## To enable nfsd, comment out both lines and the line of nfs_acl, which nfsd depends on.
 ##
 install nfs /usr/bin/disabled-netfilesys-by-security-misc
 install nfs_acl /usr/bin/disabled-netfilesys-by-security-misc
