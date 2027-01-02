@@ -15,6 +15,9 @@
 ## here means a production server dropped (or never had) the security-misc SSH
 ## hardening; fix is on the host.
 ##
+## The suite also compares the disabled kernel modules with the current Debian
+## kernel packages; fix is in etc/modprobe.d or in the NO_MODULE table of the test.
+##
 ## Reusable docs:
 ## https://github.com/org-ai-assisted/developer-meta-files/blob/master/.github/workflows/reusable-dist-ai-tests.yml
 

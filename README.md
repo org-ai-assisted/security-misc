@@ -430,6 +430,8 @@ File system modules:
 
 - File Systems: Disable uncommon and legacy file systems.
 
+- Optional - NTFS (ntfs3): Disables the kernel driver for NTFS drives.
+
 - Network File Systems: Disable uncommon and legacy network file systems.
 
 Networking modules:
@@ -437,7 +439,22 @@ Networking modules:
 - Network Protocols: A wide array of uncommon and legacy network protocols and drivers
   are disabled.
 
+- Packet Modification: Disable rarely used actions of the traffic control and firewall
+  tools.
+
+- Optional - IPsec ESP: Disables a protocol that IPsec VPNs need.
+
+- Optional - PPPoE: Disables a protocol that some DSL and fiber connections need.
+
+- Optional - Kernel TLS: Disables TLS in the kernel, which the drivers of bonded and of
+  some other network cards need.
+
+- Optional - Open vSwitch: Disables a virtual network switch for virtualization hosts.
+
 Miscellaneous modules:
+
+- Optional - Kernel Crypto API for Programs (AF_ALG): Disables an interface that iwd and
+  parts of Bluetooth need.
 
 - Amateur Radios: Disabled to reduce attack surface.
 

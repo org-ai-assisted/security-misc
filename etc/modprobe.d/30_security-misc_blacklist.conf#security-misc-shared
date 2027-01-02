@@ -32,6 +32,8 @@ blacklist sr_mod
 ## https://www.kicksecure.com/wiki/Dev/audio
 ## https://github.com/Kicksecure/security-misc/issues/271
 ##
+## tls: blacklisting does not stop requests by name. See "#install tls" in 30_security-misc_disable.conf.
+##
 #blacklist cfg80211
 #blacklist intel_agp
 #blacklist ip_tables

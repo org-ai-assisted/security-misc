@@ -37,7 +37,9 @@ point at security-misc (NOT dist-ai); from THIS checkout run
 - `security-misc-tests-root` - real-root tests: permission-hardener config parsing,
   what a non-root account can still execute after remount-secure, emerg-shutdown keyboard hotplug (runs in the OVH sandbox and the reusable
   workflow's bare-runner root lane).
-- `security-misc-tests-e2e` - hard-gating scan of the production SSH servers.
+- `security-misc-tests-e2e` - hard-gating scan of the production SSH servers; each
+  disabled kernel module name exists in the Debian kernel, no Wi-Fi module is disabled.
+  A name without a module needs an entry in `NO_MODULE` of `test_modprobe_names_exist.py`.
 
 ## pkg-config quoting in build script
 

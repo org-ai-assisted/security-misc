@@ -53,9 +53,11 @@ dist-ai-tests:
   ##   security-misc-tests-emerg (CBMC proof + panic-state unit): gcc,
   ##     cbmc; gcc-multilib for the CBMC '--32' ILP32 bitset-width proof.
   ##   security-misc-tests-remount: safe-rm (the tests clean up with it).
+  ##   disabled kernel modules (security-misc-tests, -e2e): kmod provides
+  ##     modprobe and depmod; debian-archive-keyring verifies the kernel packages.
   ##   security-misc-tests-root keyboard hotplug: python3-evdev drives the
   ##     virtual keyboards; libc6-dev/linux-libc-dev build emerg-shutdown.
-  apt-packages: "openssh-server openssh-client ssh-audit systemd gcc gcc-multilib cbmc libc6-dev linux-libc-dev python3-evdev libcap2-bin safe-rm"
+  apt-packages: "openssh-server openssh-client ssh-audit systemd gcc gcc-multilib cbmc libc6-dev linux-libc-dev python3-evdev libcap2-bin safe-rm kmod debian-archive-keyring"
   ## Sandbox-only (the --fuzz suites never run in the core PR container
   ## lane). security-misc-tests-fuzz (Hypothesis property fuzz) imports
   ## fm_shim_frontend, needing PyQt5 + sip; python3-hypothesis drives it.

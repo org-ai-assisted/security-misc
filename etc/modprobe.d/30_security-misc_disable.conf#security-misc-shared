@@ -8,6 +8,22 @@
 ## Blacklisting prevents kernel modules from automatically starting.
 ## Disabling prohibits kernel modules from starting.
 
+## "install" also stops a module that is requested by its name.
+## "This command instructs modprobe to run your command instead of inserting the module in the kernel as normal."
+## https://github.com/kmod-project/kmod/blob/13330c958deef15c227a9c83d8ba72106152fd7f/man/modprobe.d.5.scd#L81-L82
+##
+## "blacklist" stops only requests by alias, unless modprobe is called with "--use-blacklist".
+## "indicates that all of that particular module's internal aliases are to be ignored."
+## https://github.com/kmod-project/kmod/blob/13330c958deef15c227a9c83d8ba72106152fd7f/man/modprobe.d.5.scd#L77-L78
+##
+## Neither has an effect on code that is built into the kernel. modprobe does nothing for it.
+## "This file lists all modules that are built into the kernel. This is used by modprobe to not fail when trying to load something builtin."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/kbuild/kbuild.rst?plain=1#L17-L18
+
+## Names without a module in the Debian trixie kernel are kept on purpose.
+## Such a line costs next to nothing, and it blocks the module in case it comes back.
+## The comments of the sections below list these names.
+
 ## This configuration file is split into 4 sections:
 ## 1. Hardware
 ## 2. File Systems
@@ -22,6 +38,11 @@
 ##
 ## https://en.wikipedia.org/wiki/Bluetooth#History_of_security_concerns
 ## https://github.com/Kicksecure/security-misc/pull/145
+##
+## REMINDER: Debian forky / 14
+## Check if the Debian forky kernel still has bt3c_cs. Keep the line either way.
+## "bluetooth: remove all PCMCIA drivers"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=794b5e7727de1ebaa07366ae346a139870874c2d
 ##
 #install bluetooth /usr/bin/disabled-bluetooth-by-security-misc
 #install bluetooth_6lowpan  /usr/bin/disabled-bluetooth-by-security-misc
@@ -59,6 +80,15 @@
 ## Disable IEEE 1394 (FireWire/i.LINK/Lynx) modules to prevent certain DMA attacks.
 ##
 ## https://en.wikipedia.org/wiki/IEEE_1394#Security_issues
+##
+## dv1394, raw1394, video1394: removed from Linux, block nothing today.
+## "ieee1394: remove the old IEEE 1394 driver stack"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=66fa12c571d35e3cd62574c65f1785a460105397
+##
+## ohci1394, sbp2: aliases of firewire-ohci and firewire-sbp2.
+## "Provide a module alias so root-on-sbp2 initrds don't break."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/firewire/ohci.c#L3983-L3984
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/firewire/sbp2.c#L1608-L1609
 ##
 install dv1394 /usr/bin/disabled-firewire-by-security-misc
 install firewire-core /usr/bin/disabled-firewire-by-security-misc
@@ -134,24 +164,49 @@ install thunderbolt_net /usr/bin/disabled-thunderbolt-by-security-misc
 ## https://docs.kernel.org/filesystems/index.html
 ## https://github.com/secureblue/secureblue/tree/live/files/system/usr/lib/modprobe.d
 ##
+## afs: not the Andrew File System, whose module is kafs.
+## "ARM Firmware Suite partition parsing"
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/mtd/parsers/Kconfig#L105-L106
+##
+## cramfs: part of Linux, but not built by Debian.
+##
+## REMINDER: Debian forky / 14
+## Check if the Debian forky kernel still has bfs, efs, freevxfs, reiserfs and sysv. Keep the lines either way.
+## "bfs: remove the filesystem"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=e36781a626b2708d42a188f6274f1c7897251f1f
+## "efs: Remove EFS"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=969076f31bf63100c8b773cfb85fd5771f5926da
+## "freevxfs: remove the driver"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=a3ed4fcd04b95347ad04cf4409b394bb7fbd0c02
+## "reiserfs: The last commit"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=fb6f20ecb121cef4d7946f834a6ee867c4e21b4a
+## "sysv: Remove the filesystem"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=448fa70158f9b348e71869cfe4a31988e07b20b2
+##
 install adfs /usr/bin/disabled-filesys-by-security-misc
 install affs /usr/bin/disabled-filesys-by-security-misc
 install afs /usr/bin/disabled-filesys-by-security-misc
 install befs /usr/bin/disabled-filesys-by-security-misc
+install bfs /usr/bin/disabled-filesys-by-security-misc
 install ceph /usr/bin/disabled-filesys-by-security-misc
 install coda /usr/bin/disabled-filesys-by-security-misc
 install cramfs /usr/bin/disabled-filesys-by-security-misc
 install ecryptfs /usr/bin/disabled-filesys-by-security-misc
+install efs /usr/bin/disabled-filesys-by-security-misc
 install freevxfs /usr/bin/disabled-filesys-by-security-misc
 install hfs /usr/bin/disabled-filesys-by-security-misc
 install hfsplus /usr/bin/disabled-filesys-by-security-misc
+install hpfs /usr/bin/disabled-filesys-by-security-misc
 install jffs2 /usr/bin/disabled-filesys-by-security-misc
 install jfs /usr/bin/disabled-filesys-by-security-misc
 install kafs /usr/bin/disabled-filesys-by-security-misc
 install minix /usr/bin/disabled-filesys-by-security-misc
 install nilfs2 /usr/bin/disabled-filesys-by-security-misc
 install ocfs2 /usr/bin/disabled-filesys-by-security-misc
+install omfs /usr/bin/disabled-filesys-by-security-misc
 install orangefs /usr/bin/disabled-filesys-by-security-misc
+install qnx4 /usr/bin/disabled-filesys-by-security-misc
+install qnx6 /usr/bin/disabled-filesys-by-security-misc
 install reiserfs /usr/bin/disabled-filesys-by-security-misc
 install romfs /usr/bin/disabled-filesys-by-security-misc
 install sysv /usr/bin/disabled-filesys-by-security-misc
@@ -159,6 +214,15 @@ install ubifs /usr/bin/disabled-filesys-by-security-misc
 install udf /usr/bin/disabled-filesys-by-security-misc
 install ufs /usr/bin/disabled-filesys-by-security-misc
 install zonefs /usr/bin/disabled-filesys-by-security-misc
+
+## File System - NTFS (ntfs3):
+## Not disabled by default, since many users need NTFS drives.
+## If disabled, udisks mounts them with ntfs-3g, if installed (tested on Debian trixie).
+## A crafted NTFS drive can contain a setuid root program. Mounting with nosuid prevents its use, but not after copying.
+## "cp -a and rsync -a copy that mode onto a normal Linux filesystem. The nosuid,nodev flags on the ntfs3 mount do not travel with the copy."
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=43b3bf223ab519e86ee6c8dd3fe5e076926f74f8
+##
+#install ntfs3 /usr/bin/disabled-filesys-by-security-misc
 
 ## Network File Systems:
 ## Disable uncommon network file systems to reduce attack surface.
@@ -171,6 +235,11 @@ install gfs2 /usr/bin/disabled-netfilesys-by-security-misc
 install ksmbd /usr/bin/disabled-netfilesys-by-security-misc
 
 ## Network File System - Common Internet File System (CIFS):
+##
+## REMINDER: Debian forky / 14
+## Check if the Debian forky kernel still has cifs_arc4. Keep the line either way.
+## "smb: Use arc4 library instead of duplicate arc4 code"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=8e979aab34d766986f6d14f50cebf5f5dd87ab8e
 ##
 install cifs /usr/bin/disabled-netfilesys-by-security-misc
 install cifs_arc4 /usr/bin/disabled-netfilesys-by-security-misc
@@ -198,6 +267,49 @@ install nfsv4 /usr/bin/disabled-netfilesys-by-security-misc
 ## https://git.launchpad.net/ubuntu/+source/kmod/tree/debian/modprobe.d/blacklist-rare-network.conf?h=ubuntu/disco
 ## https://github.com/Kicksecure/security-misc/pull/234#issuecomment-2230732015
 ##
+## Any user can trigger the loading of a protocol module by opening a socket of its family.
+## "Attempt to load a protocol module if the find failed."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/net/socket.c#L1550-L1557
+##
+## ieee802154, ieee802154_socket: not Wi-Fi, which is IEEE 802.11.
+## "It was designed to organise networks of sensors, switches, etc automation devices."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/net/ieee802154/Kconfig#L5-L9
+##
+## af_802154: old name of ieee802154_socket, blocks nothing today.
+## "This patch changes the module name of af_802154 to ieee802154_socket."
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=79300e3a438f93c7431b4bf40fa18580ccb34be1
+##
+## llc2: does not affect llc, which network bridges need.
+##
+## x25: part of Linux, but not built by Debian.
+##
+## Removed from Linux, block nothing today: decnet, econet, eepro100, eth1394, ipx, p8023.
+## "Remove DECnet support from kernel"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=1202cdd665315c525b5237e96e0bedc76d7e754f
+## "econet: remove ancient bug ridden protocol"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=349f29d841dbae854bd7367be7c250401f974f47
+## "The overdue eepro100 removal."
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6b1abbaefa31b84cc02bf4006ba8a63393de1136
+## "ieee1394: remove the old IEEE 1394 driver stack"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=66fa12c571d35e3cd62574c65f1785a460105397
+## "staging: ipx: delete it from the tree"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=7a2e838d28cff6718a0bdf66164465402f8e40ed
+## "net: 802: remove dead leftover after ipx driver removal"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=d8d9ba8dc9c77358cd7ea73e4e44e8952c9baf35
+##
+## REMINDER: Debian forky / 14
+## Check if the Debian forky kernel still has appletalk, ax25, dccp, llc2, netrom, p8022 and rose. Keep the lines either way.
+## "appletalk: move the protocol out of tree"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=8a398a0c189ead8bbce98f5be70b8ea0e30b21f8
+## "Remove the amateur radio (AX.25, NET/ROM, ROSE) protocol implementation"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=dd8d4bc28ad7252610d8e79c1313a2d1e3499a51
+## "net: Retire DCCP socket."
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=2a63dd0edf388802074f1d4d6b588a3b4c380688
+## "llc: move the type 2 sockets out of tree"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=003f21868b2b0b4d09eb6b1f4abe0a8fbc03e859
+## "net: 802: Remove unused p8022 code"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=45bd443bfd8697a7da308c16c3e75e2bb353b3d1
+##
 install af_802154 /usr/bin/disabled-network-by-security-misc
 install appletalk /usr/bin/disabled-network-by-security-misc
 install ax25 /usr/bin/disabled-network-by-security-misc
@@ -206,11 +318,17 @@ install dccp /usr/bin/disabled-network-by-security-misc
 install econet /usr/bin/disabled-network-by-security-misc
 install eepro100 /usr/bin/disabled-network-by-security-misc
 install eth1394 /usr/bin/disabled-network-by-security-misc
+install ieee802154 /usr/bin/disabled-network-by-security-misc
+install ieee802154_socket /usr/bin/disabled-network-by-security-misc
 install ipx /usr/bin/disabled-network-by-security-misc
+install kcm /usr/bin/disabled-network-by-security-misc
+install llc2 /usr/bin/disabled-network-by-security-misc
 install n-hdlc /usr/bin/disabled-network-by-security-misc
 install netrom /usr/bin/disabled-network-by-security-misc
 install p8022 /usr/bin/disabled-network-by-security-misc
 install p8023 /usr/bin/disabled-network-by-security-misc
+install phonet /usr/bin/disabled-network-by-security-misc
+install pn_pep /usr/bin/disabled-network-by-security-misc
 install psnap /usr/bin/disabled-network-by-security-misc
 install rose /usr/bin/disabled-network-by-security-misc
 install x25 /usr/bin/disabled-network-by-security-misc
@@ -223,6 +341,8 @@ install usbatm /usr/bin/disabled-network-by-security-misc
 install xusbatm /usr/bin/disabled-network-by-security-misc
 
 ## Network Protocol - Controller Area Network (CAN):
+##
+## Part of Linux, but not built by Debian: c_can_pci, ifi_canfd, janz-ican3, m_can_pci, phy-can-transceiver.
 ##
 install c_can /usr/bin/disabled-network-by-security-misc
 install c_can_pci /usr/bin/disabled-network-by-security-misc
@@ -262,9 +382,99 @@ install rds_tcp /usr/bin/disabled-network-by-security-misc
 install sctp /usr/bin/disabled-network-by-security-misc
 install sctp_diag /usr/bin/disabled-network-by-security-misc
 
+## Network Protocol - RxRPC:
+## Used by the Andrew File System, whose module kafs is disabled above. Affected by CVE-2026-43500.
+## "These are used for AFS kernel filesystem and userspace utilities."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/net/rxrpc/Kconfig#L19
+## "immediate root privilege escalation on all major distributions"
+## https://seclists.org/oss-sec/2026/q2/430
+## https://forums.whonix.org/t/7296/621
+##
+install rxrpc /usr/bin/disabled-network-by-security-misc
+
+## Network Protocol - IPsec Authentication Header (AH):
+## IPsec VPNs normally use ESP instead. ah6 is affected by CVE-2026-80844.
+## "By default no AH proposals are included, instead ESP"
+## https://github.com/strongswan/strongswan/blob/1e8cca400445e4e7580609ac537bf737ceb36c1a/src/swanctl/swanctl.opt#L716
+## "All four PoCs provide unprivileged local user -> root code execution"
+## https://www.openwall.com/lists/oss-security/2026/09/18/3
+##
+install ah4 /usr/bin/disabled-network-by-security-misc
+install ah6 /usr/bin/disabled-network-by-security-misc
+
+## Network Protocol - IPsec Encapsulating Security Payload (ESP):
+## Not disabled by default, since IPsec VPNs need it. Affected by CVE-2026-43284.
+## "IPSec feels too important to want to block."
+## https://forums.whonix.org/t/7296/621
+##
+#install esp4 /usr/bin/disabled-network-by-security-misc
+#install esp6 /usr/bin/disabled-network-by-security-misc
+
+## Network Protocol - PPP over Ethernet (PPPoE):
+## Not disabled by default, since some DSL and fiber connections need it. Affected by CVE-2026-68121.
+##
+## https://www.openwall.com/lists/oss-security/2026/09/18/3
+##
+#install pppoe /usr/bin/disabled-network-by-security-misc
+
+## Network Protocol - Transport Layer Security in the kernel (kTLS):
+## Not disabled by default, since the drivers of bonded and of some other network cards need it.
+## Disabling it can therefore cut off a server from the network. Affected by CVE-2026-145930.
+## "depends on TLS || TLS_DEVICE=n"
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/net/Kconfig#L41-L45
+## "Blacklisting tls is not enough."
+## https://seclists.org/oss-sec/2026/q4/1214
+##
+#install tls /usr/bin/disabled-network-by-security-misc
+
+## Packet Modification:
+## Disable rarely used actions of the traffic control and firewall tools.
+##
+## act_pedit: affected by CVE-2026-46331.
+## "A user with a local account could exploit this flaw to gain system administrator (root) access."
+## https://access.redhat.com/security/vulnerabilities/RHSB-2026-008
+##
+## ebt_snat: CVE-2026-53266 is in the CISA catalog of known exploited vulnerabilities.
+## "Linux Kernel contains an out-of-bounds write vulnerability in the ebtables SNAT target"
+## https://github.com/cisagov/kev-data/blob/8480c62a1851ed79b5f76a8ea4180f740f279553/known_exploited_vulnerabilities.json
+##
+## xt_TEE: also disabled by Tails.
+## "xt_TEE has been exploited in CVE-2026-43503 (dirtyclone)"
+## https://gitlab.tails.net/tails/tails/-/blob/79457658fec279d94a4af8ad8968dab0a629862d/config/chroot_local-includes/etc/modprobe.d/unneeded-and-potentially-dangerous.conf
+##
+install act_pedit /usr/bin/disabled-network-by-security-misc
+install ebt_snat /usr/bin/disabled-network-by-security-misc
+install xt_TEE /usr/bin/disabled-network-by-security-misc
+
+## Open vSwitch:
+## Not disabled by default, since virtualization hosts may need it. Affected by CVE-2026-64531.
+## "Open vSwitch is a multilayer Ethernet switch targeted at virtualized environments."
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/net/openvswitch/Kconfig#L23-L24
+## https://seclists.org/oss-sec/2026/q3/296
+##
+#install openvswitch /usr/bin/disabled-network-by-security-misc
+
 ## 4. Miscellaneous:
 
+## Kernel Crypto API for Programs (AF_ALG):
+## Not disabled by default, since iwd does not start without it, and parts of Bluetooth need it.
+## af_alg is affected by CVE-2025-39964, algif_aead by CVE-2026-31431.
+## "No HMAC(SHA1) support found"
+## https://sources.debian.org/src/iwd/3.8-2/src/main.c/#L285
+## "Simply nuking this part of the kernel API from orbit is not a universally safe operation."
+## https://seclists.org/oss-sec/2026/q2/290
+##
+#install af_alg /usr/bin/disabled-miscellaneous-by-security-misc
+#install algif_aead /usr/bin/disabled-miscellaneous-by-security-misc
+#install algif_hash /usr/bin/disabled-miscellaneous-by-security-misc
+#install algif_rng /usr/bin/disabled-miscellaneous-by-security-misc
+#install algif_skcipher /usr/bin/disabled-miscellaneous-by-security-misc
+
 ## Amateur Radios:
+## hamradio: a source directory of Linux, not a module, blocks nothing today.
+## The protocol modules ax25, netrom and rose are disabled above.
+##
+## https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/net/hamradio
 ##
 install hamradio /usr/bin/disabled-miscellaneous-by-security-misc
 
@@ -279,6 +489,23 @@ install floppy /usr/bin/disabled-miscellaneous-by-security-misc
 ## https://docs.kernel.org/fb/index.html
 ## https://en.wikipedia.org/wiki/Linux_framebuffer
 ## https://git.launchpad.net/ubuntu/+source/kmod/tree/debian/modprobe.d/blacklist-framebuffer.conf?h=ubuntu/disco
+##
+## cyblafb: alias of tridentfb.
+## "MODULE_ALIAS("cyblafb");"
+## https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/video/fbdev/tridentfb.c#L1839
+##
+## intelfb: removed from Linux, blocks nothing today.
+## "fbdev/intelfb: Remove driver"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=689237ab37c59b9909bc9371d7fece3081683fba
+##
+## vesafb: no effect where built into the kernel, such as in the Debian trixie kernel for amd64.
+##
+## Part of Linux, but not built by Debian: gx1fb, i810fb, lxfb, nvidiafb, rivafb, s1d13xxxfb, udlfb.
+##
+## REMINDER: Debian forky / 14
+## Check if the Debian forky kernel still has hgafb. Keep the line either way.
+## "fbdev: remove Hercules monochrome ISA graphics adapter driver"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=37a91b995952a556a6eb90c31736ee773b86999c
 ##
 install aty128fb /usr/bin/disabled-framebuffer-by-security-misc
 install atyfb /usr/bin/disabled-framebuffer-by-security-misc
@@ -320,6 +547,20 @@ install joydev /usr/bin/disabled-miscellaneous-by-security-misc
 ## Many of these were previously blacklisted.
 ##
 ## https://git.launchpad.net/ubuntu/+source/kmod/tree/debian/modprobe.d/blacklist.conf?h=ubuntu/disco
+##
+## All of them are removed from Linux, block nothing today.
+## "platform/x86: drop deprecated asus_acpi driver"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=7ec48ceda25c6c16ab3f69b6c318d3d196f7abd0
+## "the scheduled bcm43xx removal"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=2079fcdc06ea01c084044c348dbcd7b3e335ad49
+## "staging: brcm80211: remove brcm80211 driver from the staging tree"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=fc2d6e573be68ac7b5a0730981fe9444ea2e2eaf
+## "eth: de4x5: remove support for Generic DECchip & DIGITAL EtherWORKS PCI/EISA"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=32c53420d2a0c2c3a691edb895d90d9d028ca3e0
+## "intersil: remove obsolete prism54 wireless driver"
+## https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=d249ff28b1d8478419caf347c4836361a47b0c5b
+##
+## brcm80211: does not affect its successors brcmsmac and brcmfmac, which are Wi-Fi drivers.
 ##
 install asus_acpi /usr/bin/disabled-miscellaneous-by-security-misc
 install bcm43xx /usr/bin/disabled-miscellaneous-by-security-misc
