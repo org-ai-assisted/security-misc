@@ -12,6 +12,17 @@
 ## "This command instructs modprobe to run your command instead of inserting the module in the kernel as normal."
 ## https://github.com/kmod-project/kmod/blob/13330c958deef15c227a9c83d8ba72106152fd7f/man/modprobe.d.5.scd#L81-L82
 ##
+## modprobe ignores "install" for a module that has a soft dependency ("softdep").
+## "if there are *install* or *remove* commands with the same _modulename_ argument, *softdep* takes precedence."
+## https://github.com/kmod-project/kmod/blob/13330c958deef15c227a9c83d8ba72106152fd7f/man/modprobe.d.5.scd#L141-L142
+## Such a module also needs the line "softdep NAME pre:". It replaces the soft dependencies of the module by none.
+## The name of this file must sort before "modules.softdep", since modprobe uses the first match (tested with kmod 34.2).
+##
+## REMINDER: Debian forky / 14
+## Check if the kmod version of Debian forky contains this fix. If yes, remove the "softdep" lines.
+## "An 'install' directive is user configuration and must win over softdep metadata."
+## https://github.com/kmod-project/kmod/commit/7e46311d4d5d08d57200daaef9a7deaa8a5245e0
+##
 ## "blacklist" stops only requests by alias, unless modprobe is called with "--use-blacklist".
 ## "indicates that all of that particular module's internal aliases are to be ignored."
 ## https://github.com/kmod-project/kmod/blob/13330c958deef15c227a9c83d8ba72106152fd7f/man/modprobe.d.5.scd#L77-L78
@@ -230,9 +241,12 @@ install zonefs /usr/bin/disabled-filesys-by-security-misc
 ##
 ## https://www.whonix.org/wiki/KVM#Shared_Folder
 ##
+## ksmbd needs "softdep", see the top of this file. To enable ksmbd, comment out both lines.
+##
 #install 9p /usr/bin/disabled-netfilesys-by-security-misc
 install gfs2 /usr/bin/disabled-netfilesys-by-security-misc
 install ksmbd /usr/bin/disabled-netfilesys-by-security-misc
+softdep ksmbd pre:
 
 ## Network File System - Common Internet File System (CIFS):
 ##
@@ -246,12 +260,14 @@ install cifs_arc4 /usr/bin/disabled-netfilesys-by-security-misc
 install cifs_md4 /usr/bin/disabled-netfilesys-by-security-misc
 
 ## Network File System - Network File System (NFS):
+## nfsd needs "softdep", see the top of this file. To enable nfsd, comment out both lines.
 ##
 install nfs /usr/bin/disabled-netfilesys-by-security-misc
 install nfs_acl /usr/bin/disabled-netfilesys-by-security-misc
 install nfs_layout_nfsv41_files /usr/bin/disabled-netfilesys-by-security-misc
 install nfs_layout_flexfiles /usr/bin/disabled-netfilesys-by-security-misc
 install nfsd /usr/bin/disabled-netfilesys-by-security-misc
+softdep nfsd pre:
 install nfsv2 /usr/bin/disabled-netfilesys-by-security-misc
 install nfsv3 /usr/bin/disabled-netfilesys-by-security-misc
 install nfsv4 /usr/bin/disabled-netfilesys-by-security-misc
